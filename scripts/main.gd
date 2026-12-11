@@ -823,7 +823,9 @@ func _ui_opzioni(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 ## sotto una carta il testo serve solo se dice qualcosa che sulla carta non c'è (costo, ambasciata, ...)
 func _etichetta_utile(z: Dictionary) -> bool:
 	var t := str(z["t"])
-	return str(z["img"]) == "luoghi/esilio" or t.contains("(") or t.contains(":") or t.begins_with("Squadra")
+	var im := str(z["img"])
+	var gia_scritto := im.begins_with("carte/") or (im.begins_with("luoghi/") and im != "luoghi/esilio")
+	return not gia_scritto or t.contains("(") or t.contains(":") or t.begins_with("Squadra")
 
 func _ui_voto(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 	var fonti: Array = d["fonti"]

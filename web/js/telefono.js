@@ -215,7 +215,8 @@ function opzioniUI(d) {
     h += '<div class="carte">';
     carte.forEach((o, i) => {
       // sotto la carta il testo solo se aggiunge qualcosa (costo, ambasciata...)
-      const utile = o.img === 'luoghi/esilio' || /[(:]/.test(o.t) || o.t.startsWith('Squadra');
+      const scritto = o.img.startsWith('carte/') || (o.img.startsWith('luoghi/') && o.img !== 'luoghi/esilio');
+      const utile = !scritto || /[(:]/.test(o.t) || o.t.startsWith('Squadra');
       h += `<div class="c" data-opz="${i}"><img src="${img(o.img)}" alt="">${utile ? `<div class="et">${esc(o.t)}</div>` : ''}</div>`;
     });
     h += '</div>';

@@ -801,7 +801,7 @@ func elezione(tipo: String, primo: int) -> void:
 			var h := int(v) if str(v).is_valid_int() else -1
 			if h >= 0 and h < n() and attivo(h) and not candidati.has(h):
 				candidati.append(h)
-				nota("%s candida %s alla presidenza." % [nome(g), "se stesso" if h == g else nome(h)], "voto")
+				nota(("%s si candida alla presidenza." % nome(g)) if h == g else ("%s candida %s alla presidenza." % [nome(g), nome(h)]), "voto")
 				cambiato.emit()
 		if candidati.is_empty():
 			candidati.append(giro[0] if not giro.is_empty() else primo)
