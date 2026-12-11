@@ -386,8 +386,8 @@ function bancaUI(d) {
 function destUI(d) {
   let h = '';
   for (const t of Object.keys(d.unita || {})) {
-    h += `<div class="passo"><span><img src="${img('pedine/' + t)}" style="width:34px;vertical-align:middle"> ${destN[t]}/${d.unita[t]}</span>
-      <button data-dn="${t}" data-d="-1">-</button><span class="n">${destN[t]}</span><button data-dn="${t}" data-d="1">+</button></div>`;
+    // niente contatori: partono tutte le unità
+    h += `<span class="unita"><img src="${img('pedine/' + t)}" style="width:40px;vertical-align:middle"> x${d.unita[t]}</span> `;
   }
   if (puntiMappa(d).length) return h + mappaUI(d);
   h += '<div class="bottoni">';
