@@ -20,7 +20,7 @@ var schermo := "menu"     # menu, sala, tavolo, regole, fine
 var posti := {}           # slot telefono -> {uid, nome}
 var totale := 5           # giocatori al tavolo (4-7)
 var io_schermo := true    # un giocatore gioca da questo schermo
-var nome_schermo := "Tu"
+var nome_schermo := "El Jefe"
 var tutorial := false
 var tre_d := false
 var par := {}
@@ -497,6 +497,8 @@ func inizia_partita() -> void:
 		gioc_posti.append({"tipo": g["tipo"], "slot": g.get("slot", -1), "uid": g.get("uid", ""), "nome": g["nome"]})
 	_nuovo_motore()
 	motore.prepara(gs, {"seme": int(par["seme"])} if par.has("seme") else {})
+	if par.has("pres_tu") and io() >= 0:
+		motore.presidente = io()
 	schermo = "tavolo"
 	ridisegna()
 	_avvia_motore()
@@ -516,7 +518,8 @@ func _domanda(g: int, d: Dictionary) -> void:
 		domande_schermo.append(d)
 		_reset_scelte(d)
 		rete.suono("turno")
-		if par.has("autotu"):
+		_controlla_tutor()
+		if par.has("autotu") and not str(par.get("manuale", "")).split(",").has(d["tipo"]):
 			_auto_rispondi(g, d)
 	versione += 1
 	sporco = true
@@ -581,6 +584,8 @@ func _tavolo(W: float, H: float) -> void:
 	var top := 66.0
 	var col := clampf(W * 0.155, 240.0, 310.0)
 	var basso := clampf(H * 0.27, 230.0, 320.0)
+	if not domanda_attiva().is_empty():
+		basso = clampf(H * 0.4, 300.0, 470.0)
 	# mappa al centro
 	var mappa: Control = m3d if tre_d else m2d
 	radice.add_child(mappa)
@@ -735,6 +740,19 @@ func _basso(P: Dictionary, x: float, y: float, w: float, h: float) -> void:
 		# dadi e attese
 		var ax := x + dw + 10
 		var aw := w - dw - 20
+		var me := io()
+		if me >= 0 and motore.fase < 10:
+			# la mia mano (gioco da questo schermo): a destra
+			var mw := aw * 0.55
+			var s := motore.segreto(me)
+			_et(radice, "La tua mano - tasca %d mil., Svizzera %d mil." % [Dati.somma(s["soldi"]), Dati.somma(s["conto"])], 18, BANANA, ax + aw - mw, y + 4, mw, font_m)
+			var ch := h - 44
+			var cw := minf(ch * 0.65, mw / maxf(1, s["mano"].size()) - 6)
+			var xx := ax + aw - mw
+			for c in s["mano"]:
+				_fig(radice, "carte/" + c, xx, y + 34, cw, cw / 0.65)
+				xx += cw + 6
+			aw -= mw + 10
 		_et(radice, "In attesa di:", 20, BANANA, ax, y + 4, aw, font_t)
 		var att := []
 		for g in motore.n():
@@ -744,11 +762,13 @@ func _basso(P: Dictionary, x: float, y: float, w: float, h: float) -> void:
 		if not ultimi_dadi.is_empty():
 			_et(radice, "Dadi %s%s:" % [dadi_cosa, (" di " + motore.nome(dadi_chi)) if dadi_chi >= 0 else ""], 18, BANANA, ax, y + 100, aw, font_m)
 			var dx := ax
+			var dy2 := y + 128
 			for v in ultimi_dadi:
-				_dado(dx, y + 128, 44, int(v))
+				_dado(dx, dy2, 44, int(v))
 				dx += 50
 				if dx > ax + aw - 50:
-					break
+					dx = ax
+					dy2 += 50
 		return
 	_domanda_ui(d, x + dw + 6, y + 4, w - dw - 12, h - 8)
 
@@ -792,6 +812,12 @@ func _domanda_ui(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 
 func _ui_opzioni(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 	var o: Array = d.get("opz", [])
+	if d.has("img") and img(str(d["img"])) != null:
+		# la carta di cui si parla (es. l'incarico da assegnare), a sinistra
+		var ch0 := h - 24
+		_fig(radice, str(d["img"]), x, y, ch0 * 0.65, ch0)
+		x += ch0 * 0.65 + 12
+		w -= ch0 * 0.65 + 12
 	var carte := o.filter(func(z): return z.has("img"))
 	var altre := o.filter(func(z): return not z.has("img"))
 	var hb := 50.0
@@ -831,8 +857,12 @@ func _ui_voto(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 	var fonti: Array = d["fonti"]
 	var ev: Array = d.get("eventi", [])
 	var tutte := fonti + ev
-	var hb := 50.0
-	var hc := h - hb - 34
+	var o: Array = d["opz"]
+	# pulsanti delle opzioni: almeno 190 pixel l'uno, su più righe se servono
+	var per_riga := maxi(1, mini(o.size(), int((w - 170) / 168.0)))
+	var righe := ceili(o.size() / float(per_riga))
+	var hb := 42.0
+	var hc := h - righe * (hb + 6) - 34
 	var cw := minf(hc * 0.65, (w - 10) / maxf(1, tutte.size()) - 8)
 	var ch := cw / 0.65
 	var xx := x
@@ -857,17 +887,17 @@ func _ui_voto(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 			scelte_voto["e"] = "" if scelte_voto["e"] == v else v
 			sporco = true, sc)
 		xx += cw + 8
-	var o: Array = d["opz"]
-	var by := y + ch + 24
-	var bw := (w - (o.size()) * 8 - 160) / maxf(1, o.size())
+	_et(radice, "Scelti: %d voti" % tot, 18, BANANA, x + w - 170, y + 4, 170, font_m)
+	var by := y + ch + 26
+	var bw := (w - 170 - (per_riga - 1) * 8) / per_riga
 	var totali: Dictionary = d.get("tot", {})
+	var attivo: bool = not scelte_voto["f"].is_empty()
 	for i in o.size():
 		var z: Dictionary = o[i]
 		var v := str(z["v"])
-		_btn(radice, "%s (%d)" % [z["t"], int(totali.get(v, 0))], 17, x + i * (bw + 8), by, bw, hb, func():
-			rispondi({"o": v, "f": scelte_voto["f"], "e": scelte_voto["e"]}), not scelte_voto["f"].is_empty(), ROSSO if not scelte_voto["f"].is_empty() else LEGNO2)
-	_btn(radice, "Mi astengo", 17, x + w - 150, by, 150, hb, func(): rispondi({"o": "", "f": [], "e": scelte_voto["e"]}))
-	_et(radice, "Scelti: %d voti" % tot, 16, BANANA, x + w - 300, y + ch + 2, 140, font_m)
+		_btn(radice, "%s (%d)" % [z["t"], int(totali.get(v, 0))], 17, x + (i % per_riga) * (bw + 8), by + (i / per_riga) * (hb + 6), bw, hb, func():
+			rispondi({"o": v, "f": scelte_voto["f"], "e": scelte_voto["e"]}), attivo, ROSSO if attivo else LEGNO2)
+	_btn(radice, "Mi astengo", 17, x + w - 160, by, 160, hb, func(): rispondi({"o": "", "f": [], "e": scelte_voto["e"]}))
 
 func _ui_bilancio(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 	var g := io()
@@ -896,7 +926,7 @@ func _ui_bilancio(d: Dictionary, x: float, y: float, w: float, h: float) -> void
 	for a in bilancio_prop:
 		if int(bilancio_prop[a]) > 0:
 			importi.append(int(bilancio_prop[a]))
-	var ok := not Motore.distribuzione(tasca, importi).is_empty()
+	var ok := Motore.pagabile(tasca, importi)
 	_et(radice, "Totale promesso: %d - per te: %d" % [tot, Dati.somma(tasca) - tot] + ("" if ok else "  (impossibile senza resto)"), 17, CREMA if ok else Color(1, 0.5, 0.4), x, h + y - 58, w * 0.6, font_m)
 	_btn(radice, "Proponi il Bilancio", 20, x + w - 300, h + y - 64, 300, 56, func():
 		var r := {}
@@ -977,15 +1007,32 @@ func _tutor(x: float, y: float, w: float, h: float) -> void:
 	_et(radice, tutor_testo, 20, INCH, bx + 16, by + 44, bw - 32, font_b, false, true, bh - 110)
 	_btn(radice, "Ho capito", 20, bx + bw - 200, by + bh - 62, 184, 50, func():
 		tutor_testo = ""
-		sporco = true, true, VERDE)
+		sporco = true
+		_controlla_tutor(), true, VERDE)
+	_btn(radice, "Basta consigli", 18, bx + 16, by + bh - 62, 200, 50, func():
+		tutor_testo = ""
+		tutorial = false
+		sporco = true)
 
 func _controlla_tutor() -> void:
-	if not tutorial or motore == null:
+	if not tutorial or motore == null or tutor_testo != "":
 		return
-	var k := "fase%d" % motore.fase
-	if not tutor_visti.has(k) and Regole.TUTOR_FASI.has(motore.fase):
+	# nei primi due round il consigliere spiega ogni fase
+	var k := "r%d_f%d" % [mini(motore.round_n, 3), motore.fase]
+	if motore.round_n <= 2 and not tutor_visti.has(k) and Regole.TUTOR_FASI.has(motore.fase):
 		tutor_visti[k] = true
 		tutor_testo = Regole.TUTOR_FASI[motore.fase]
+		sporco = true
+		return
+	var fg := motore.fase_golpe
+	if fg >= 0 and Regole.TUTOR_GOLPE.has(fg) and not tutor_visti.has("golpe%d" % fg):
+		tutor_visti["golpe%d" % fg] = true
+		tutor_testo = Regole.TUTOR_GOLPE[fg]
+		sporco = true
+		return
+	if fg == 3 and not tutor_visti.has("golpe2"):
+		tutor_visti["golpe2"] = true
+		tutor_testo = Regole.TUTOR_GOLPE[2]
 		sporco = true
 		return
 	var d := domanda_attiva()

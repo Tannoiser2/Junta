@@ -283,6 +283,9 @@ static func scegli_banconote(soldi_: Array, costo: int) -> Array:
 		t += b
 	return r
 
+static func pagabile(soldi_: Array, importi: Array) -> bool:
+	return importi.is_empty() or not distribuzione(soldi_, importi).is_empty()
+
 # si può distribuire esattamente: ogni importo con un gruppo di banconote, senza resto?
 static func distribuzione(soldi_: Array, importi: Array) -> Array:
 	var tot := 0
@@ -1062,7 +1065,7 @@ func chiedi_bilancio(p: int, banconote_: Array, testo: String) -> Dictionary:
 		var importi := []
 		for g in prop:
 			importi.append(prop[g])
-		if not distribuzione(G[p]["soldi"], importi).is_empty():
+		if pagabile(G[p]["soldi"], importi):
 			return prop
 		d["t"] = "Non puoi dare quegli importi senza fare resto: riprova."
 	return {}

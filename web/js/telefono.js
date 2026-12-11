@@ -200,6 +200,7 @@ function domanda(d) {
     if (navigator.vibrate) navigator.vibrate(120);
   }
   let h = `<div class="box oro domanda"><h2>${esc(d.t)}</h2>${consiglio(d)}`;
+  if (d.img && !d.fonti) h += `<div class="centro"><img src="${img(d.img)}" style="max-width:120px;border-radius:8px" alt=""></div>`;
   if (d.fonti) h += votoUI(d);
   else if (d.tipo === 'bilancio') h += bilancioUI(d);
   else if (d.tipo === 'banca') h += bancaUI(d);
@@ -265,7 +266,7 @@ function distribuibile(soldi, importi) {
     }
     return false;
   }
-  return prova(0);
+  return importi.length === 0 || prova(0);
 }
 function bilancioUI(d) {
   const tasca = d.tasca || mio.soldi || [];

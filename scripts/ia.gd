@@ -368,7 +368,7 @@ func _proponi_bilancio(g: int, d: Dictionary) -> Dictionary:
 		var importi := []
 		for h in prop:
 			importi.append(prop[h])
-		if not Motore.distribuzione(tasca_, importi).is_empty():
+		if Motore.pagabile(tasca_, importi):
 			break
 		var hmax = -1
 		for h in prop:
@@ -602,7 +602,7 @@ func _golpe(g: int, d: Dictionary):
 	if not scontento and m.G[g]["luogo"] != "qg":
 		return "no"
 	var voglia: float = (mia + alleati) / float(difesa) + (0.25 if m.G[g]["luogo"] == "qg" else 0.0) - fid(g, m.presidente) * 0.05
-	if voglia > 1.15 - bastardo(g) * 0.3 and r() < 0.55 + bastardo(g) * 0.3:
+	if voglia > 1.35 - bastardo(g) * 0.3 and r() < 0.55 + bastardo(g) * 0.3:
 		for x in o:
 			if str(x["v"]) != "no":
 				return x["v"]
@@ -720,7 +720,12 @@ func _destinazione(g: int, d: Dictionary):
 			var amici := m.giocatori_in(a).filter(func(h): return not nemico(g, h) and h != g)
 			if nem.is_empty() and amici.is_empty():
 				v += 3.0
+			elif not amici.is_empty():
+				v -= 2.0   # meglio allargarsi a un altro centro
 			v -= nem.size() * 1.2
+			# il Palazzo con la Guardia è un osso duro: i ribelli prima prendono gli altri centri
+			if a == "PAL" and lato == "r" and m.unita_in("PAL").any(func(u): return u["t"] == "guardia"):
+				v -= 4.0
 		else:
 			var dmin := 99
 			for c in Dati.CENTRI_POTERE:

@@ -57,6 +57,13 @@ const TUTOR_FASI := {
 	9: "FASE 9 - Fine del round: i morti tornano in vita (la famiglia sceglie un nuovo capo) e si ricomincia.",
 }
 
+const TUTOR_GOLPE := {
+	0: "GOLPE! Inizia la fase di Ribellione: muovono solo i ribelli. Chi muove un'unità, gioca una carta che porta gente in piazza o spara in questa fase diventa RIBELLE (e resta tale fino alla fine del Golpe). Se vuoi restare fedele al Presidente, non fare nulla adesso.",
+	1: "Fasi del Golpe 1-6: ogni giocatore muove UNA pila (le unità di un'area) di un'area; poi si combatte. Prima bombardano Cannoniera e Aerei, poi tre ondate di fuoco in ogni area contesa: ogni 6 elimina un'unità. Chi perde di più si ritira.",
+	2: "Guarda i cinque Centri di Potere (Banca Centrale, Parlamento, Palazzo, Radio, Stazione Ferroviaria): alla fine conta chi li occupa. Un'area vuota resta al Presidente.",
+	7: "Il Golpe è finito: ognuno dichiara da che parte sta. I Ribelli vincono se controllano almeno 3 Centri di Potere. Chi perde rischia il Plotone di Esecuzione, che dà al vincitore i soldi che il fucilato ha in tasca.",
+}
+
 const TUTOR_DOMANDE := {
 	"carta_libera": "Tocca una carta per giocarla, oppure «Nessuna». Le Influenze messe in gioco ora daranno i loro voti in tutte le votazioni.",
 	"candidato": "Puoi candidare te stesso o un altro. Chi non si candida difficilmente governa.",
