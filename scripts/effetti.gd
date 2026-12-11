@@ -12,6 +12,7 @@ var sfilata_chiudi := -1.0
 var zona := Rect2()         # dove sta la mappa (per la sfilata)
 var scena := {}             # tentativo di assassinio in corso: {luogo, vittima, vnome, sicario, snome, esito, t}
 var luoghi_scena := {}      # locazioni scoperte: {t, chiudi, righe: [[luogo, [ritratti...], [nomi...]]]}; restano sopra per tutta la fase 6
+var bil := {}               # la scena del Bilancio: {t, pnome, gente: [{g, fig, nome, voti, promessi, si, no, ts, tn}], esito, forza, chiudi}
 var plotone := {}           # fucilazione in corso: {vittima, vnome, pnome, ribelle, t}
 var mucchi: Array = []      # banconote arrivate e rimaste sul personaggio: {p, n, et, t, dur}
 var font_h: Font
@@ -59,12 +60,47 @@ func chiudi_luoghi() -> void:
 	if not luoghi_scena.is_empty() and luoghi_scena["chiudi"] < 0:
 		luoghi_scena["chiudi"] = 0.6
 
+func bilancio_apri(d: Dictionary) -> void:
+	bil = d
+	bil["t"] = 0.0
+	bil["chiudi"] = -1.0
+	bil["esito"] = {}
+	bil["forza"] = {}
+
+func bilancio_voto(g: int, o: String, voti: int) -> void:
+	if bil.is_empty():
+		return
+	for x in bil["gente"]:
+		if x["g"] == g:
+			if o == "si":
+				x["si"] = int(x.get("si", 0)) + voti
+				x["ts"] = bil["t"]
+			else:
+				x["no"] = int(x.get("no", 0)) + voti
+				x["tn"] = bil["t"]
+
+func bilancio_esito(d: Dictionary) -> void:
+	if not bil.is_empty():
+		bil["esito"] = d
+		bil["esito"]["t"] = bil["t"]
+
+func bilancio_forza(d: Dictionary) -> void:
+	if not bil.is_empty():
+		bil["forza"] = d
+		bil["forza"]["t"] = bil["t"]
+
+func bilancio_chiudi() -> void:
+	if not bil.is_empty() and bil["chiudi"] < 0:
+		bil["chiudi"] = 0.8
+
 func fucilazione(d: Dictionary) -> void:
 	plotone = d
 	plotone["t"] = 0.0
 
 func occupato() -> bool:
 	if not plotone.is_empty():
+		return true
+	if not bil.is_empty() and bil["t"] < 4.0:
 		return true
 	# le locazioni bloccano solo all'inizio (il tempo di guardarle), poi restano sopra mentre si risolvono i tentativi
 	return not voli.is_empty() or not scena.is_empty() or (not luoghi_scena.is_empty() and luoghi_scena["t"] < 3.0)
@@ -109,6 +145,14 @@ func _process(d: float) -> void:
 				luoghi_scena = {}
 		elif luoghi_scena["t"] > 90.0:
 			luoghi_scena = {}
+	if not bil.is_empty():
+		bil["t"] += d
+		if bil["chiudi"] >= 0:
+			bil["chiudi"] -= d
+			if bil["chiudi"] < 0:
+				bil = {}
+		elif bil["t"] > 240.0:
+			bil = {}
 	if not plotone.is_empty():
 		plotone["t"] += d
 		if plotone["t"] > 5.6:
@@ -116,7 +160,7 @@ func _process(d: float) -> void:
 	for m in mucchi:
 		m["t"] += d
 	mucchi = mucchi.filter(func(m): return m["t"] < m["dur"])
-	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty() or not mucchi.is_empty() or not plotone.is_empty():
+	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty() or not mucchi.is_empty() or not plotone.is_empty() or not bil.is_empty():
 		queue_redraw()
 	elif get_meta("sporco", true):
 		set_meta("sporco", false)
@@ -128,6 +172,8 @@ func _draw() -> void:
 		_disegna_sfilata()
 	if not luoghi_scena.is_empty() or not scena.is_empty():
 		_disegna_fase6()
+	if not bil.is_empty():
+		_disegna_bilancio()
 	if not plotone.is_empty():
 		_disegna_plotone()
 	for m in mucchi:
@@ -201,6 +247,13 @@ func _disegna_sfilata() -> void:
 			draw_texture_rect(tx, Rect2(-w / 2.0, -h / 2.0, w, h), false, col)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		draw_string(font_m, Vector2(x - 10, y + h + 30), str(s["nome"]), HORIZONTAL_ALIGNMENT_CENTER, w + 20, 22, Color(0.96, 0.92, 0.82, ent * a))
+		# i centri di potere che tiene da solo: è quello che conta per decidere da che parte stare
+		var cc := int(s.get("centri", 0))
+		var tc := "%d %s" % [cc, "centro di potere" if cc == 1 else "centri di potere"]
+		var tcw := font_m.get_string_size(tc, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 16
+		var rc := Rect2(x + w / 2.0 - tcw / 2.0, y + h + 74, tcw, 26)
+		draw_rect(rc, Color(0.98, 0.83, 0.2, ent * a) if cc > 0 else Color(0.4, 0.37, 0.33, ent * a))
+		draw_string(font_m, Vector2(rc.position.x + 8, rc.position.y + 20), tc, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.16, 0.12, 0.09, ent * a))
 		if parte != "":
 			# la bandiera cala sopra la carta
 			var cal := clampf((t - 0.3) * 3.0, 0.0, 1.0)
@@ -290,14 +343,14 @@ func _disegna_attentato(r: Rect2) -> void:
 	var cw := minf(fh * 0.65, r.size.x * 0.17)     # la carta del luogo
 	var ch := cw / 0.65
 	fh = minf(fh, ch)
-	var fw := fh * 0.7
+	var fw := fh * 1.0
 	var gap := 26.0
 	var tot := fw + 90 + fw + gap + 60 + cw + fw * 0.6
 	var x := r.position.x + (r.size.x - tot) / 2.0
 	var y := r.position.y + 8
 	# 1) il mandante
 	var e1 := clampf(t * 2.5, 0.0, 1.0)
-	_figura(img(str(scena["mandante"])), Rect2(x - (1.0 - e1) * 80, y, fw, fh), Color(1, 1, 1, a * e1))
+	_personaggio(str(scena["mandante"]), Vector2(x + fw / 2.0 - (1.0 - e1) * 80, y + fh), fh, Color(1, 1, 1, a * e1))
 	draw_string(font_m, Vector2(x - 20, y + fh + 26), str(scena["snome"]), HORIZONTAL_ALIGNMENT_CENTER, fw + 40, 22, Color(0.96, 0.92, 0.82, a * e1))
 	x += fw
 	# VS
@@ -309,7 +362,7 @@ func _disegna_attentato(r: Rect2) -> void:
 	if scena["esito"] in ["ucciso", "rivolta"] and t > 2.2:
 		var k := clampf((t - 2.2) * 2.0, 0.0, 1.0)
 		cv = Color(1, 1.0 - 0.55 * k, 1.0 - 0.55 * k, a * e2 * (1.0 - 0.4 * k))
-	_figura(img(str(scena["vittima"])), Rect2(x + (1.0 - e2) * 80, y, fw, fh), cv)
+	_personaggio(str(scena["vittima"]), Vector2(x + fw / 2.0 + (1.0 - e2) * 80, y + fh), fh, cv)
 	draw_string(font_m, Vector2(x - 20, y + fh + 26), str(scena["vnome"]), HORIZONTAL_ALIGNMENT_CENTER, fw + 40, 22, Color(0.96, 0.92, 0.82, a * e2))
 	x += fw + gap
 	# freccia verso il luogo
@@ -329,7 +382,7 @@ func _disegna_attentato(r: Rect2) -> void:
 	var e4 := clampf((t - 1.2) / 0.8, 0.0, 1.0)
 	e4 = e4 * e4 * (3.0 - 2.0 * e4)
 	var sx := x + cw * 0.45 + (1.0 - e4) * 160.0
-	_figura(img(str(scena["sicario"])), Rect2(sx, cy + ch * 0.15, cw * 0.9, ch * 0.85), Color(1, 1, 1, a * e4), true)
+	_personaggio(str(scena["sicario"]), Vector2(sx + cw * 0.45, cy + ch), fh * 0.85, Color(1, 1, 1, a * e4), true)
 	draw_string(font_m, Vector2(x - 10, y + fh + 26), str(scena["snome_sicario"]), HORIZONTAL_ALIGNMENT_CENTER, cw + fw * 0.6 + 20, 20, Color(0.96, 0.92, 0.82, a * e4))
 	# 4) sotto: il timbro con l'esito e cosa succede
 	if t > 2.0:
@@ -378,13 +431,9 @@ func _disegna_luoghi(z: Rect2, a: float) -> void:
 		var nomi: Array = r[2]
 		var k := clampf((t - 0.8 - i * 0.25) * 2.5, 0.0, 1.0)
 		for j in gente.size():
-			var fh := ch * (0.78 if gente.size() == 1 else 0.62)
-			var fx := x - cw * 0.42 + j * cw * 0.28
-			var fy := y0 + ch - fh + j * 6
-			if str(gente[j]).begins_with("famiglie/"):
-				fh *= 0.5
-				fy = y0 + ch - fh - 4 + j * 6
-			_figura(img(str(gente[j])), Rect2(fx, fy, cw * 0.75, fh), Color(1, 1, 1, a * k))
+			# tutti alla stessa scala: le figure dei ruoli hanno la stessa tela
+			var fx := x - cw * 0.05 + j * cw * 0.3
+			_personaggio(str(gente[j]), Vector2(fx, y0 + ch + j * 6), ch * 0.85, Color(1, 1, 1, a * k))
 		var ny := y0 + ch + 20
 		var lista := ", ".join(nomi) if not nomi.is_empty() else "nessuno"
 		draw_string(font_m, Vector2(x - cw * 0.35, ny), lista, HORIZONTAL_ALIGNMENT_CENTER, cw * 1.4, 17, Color(0.96, 0.92, 0.82, a * k))
@@ -495,3 +544,145 @@ func _disegna_plotone() -> void:
 		draw_rect(Rect2(bx - 18, by - 50, tw + 36, 66), Color(0.97, 0.94, 0.86, 0.95 * a * k2))
 		draw_rect(Rect2(bx - 18, by - 50, tw + 36, 66), Color(0.85, 0.1, 0.08, a * k2), false, 4.0)
 		draw_string(font_h, Vector2(bx, by), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 52, Color(0.85, 0.1, 0.08, a * k2))
+
+# ------------------------------------------------------------------ la scena del Bilancio
+## un personaggio alla stessa scala degli altri: le figure dei ruoli hanno tutte la stessa tela,
+## quindi basta dare a tutte la stessa altezza; gli stemmi (chi non ha ruolo) sono più piccoli
+func _personaggio(nome: String, piede: Vector2, alto: float, col: Color, specchio := false) -> void:
+	var tx := img(nome)
+	if tx == null:
+		return
+	var h := alto
+	if nome.begins_with("famiglie/") or nome.begins_with("selfie"):
+		h = alto * 0.55
+	var s := h / tx.get_height()
+	var dim := Vector2(tx.get_width(), tx.get_height()) * s
+	var r := Rect2(piede.x - dim.x / 2.0, piede.y - dim.y, dim.x, dim.y)
+	if specchio:
+		draw_set_transform(Vector2(r.end.x, r.position.y), 0.0, Vector2(-1, 1))
+		draw_texture_rect(tx, Rect2(Vector2.ZERO, dim), false, col)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		draw_texture_rect(tx, r, false, col)
+
+func _box_voti(c: Vector2, voti: int, testo: String, fondo: Color, a: float) -> void:
+	var r := Rect2(c.x - 58, c.y - 22, 116, 44)
+	draw_rect(r, Color(fondo, a))
+	draw_rect(r, Color(0.16, 0.12, 0.09, a), false, 2.0)
+	draw_string(font_t, Vector2(r.position.x + 6, r.position.y + 34), str(voti), HORIZONTAL_ALIGNMENT_CENTER, 44, 28, Color(0.66, 0.14, 0.1, a))
+	draw_string(font_m, Vector2(r.position.x + 52, r.position.y + 30), testo, HORIZONTAL_ALIGNMENT_LEFT, 64, 16, Color(0.16, 0.12, 0.09, a))
+
+func _disegna_bilancio() -> void:
+	var t: float = bil["t"]
+	var z := zona
+	var a := clampf(t * 3.0, 0.0, 1.0)
+	if bil["chiudi"] >= 0:
+		a = clampf(bil["chiudi"] / 0.8, 0.0, 1.0)
+	draw_rect(z, Color(0.05, 0.03, 0.02, 0.88 * a))
+	draw_string(font_t, Vector2(z.position.x, z.position.y + 50), "IL BILANCIO DI " + str(bil["pnome"]).to_upper(), HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 34, Color(0.98, 0.83, 0.2, a))
+	var gente: Array = bil["gente"]
+	var nn := gente.size()
+	if nn == 0:
+		return
+	var etich := 170.0
+	var x0 := z.position.x + etich
+	var cw := (z.size.x - etich - 30) / nn
+	var fh := minf(z.size.y * 0.33, cw * 1.25)
+	var piede_y := z.position.y + 70 + fh
+	var y_box := piede_y + 62
+	var y_si := y_box + 70
+	var y_no := y_si + 64
+	# le due righe: approvato e respinto
+	draw_rect(Rect2(z.position.x + 16, y_si - 28, z.size.x - 32, 56), Color(0.16, 0.42, 0.2, 0.55 * a))
+	draw_rect(Rect2(z.position.x + 16, y_no - 28, z.size.x - 32, 56), Color(0.6, 0.14, 0.1, 0.55 * a))
+	draw_string(font_t, Vector2(z.position.x + 26, y_si + 10), "APPROVATO", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96, 0.92, 0.82, a))
+	draw_string(font_t, Vector2(z.position.x + 26, y_no + 10), "RESPINTO", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96, 0.92, 0.82, a))
+	var tot_si := 0
+	var tot_no := 0
+	var cp := Vector2.ZERO
+	for i in nn:
+		if gente[i]["g"] == bil["p"]:
+			cp = Vector2(x0 + (i + 0.5) * cw, piede_y - fh * 0.5)
+	for i in nn:
+		var x: Dictionary = gente[i]
+		var cx := x0 + (i + 0.5) * cw
+		var ent := clampf((t - i * 0.12) * 3.0, 0.0, 1.0)
+		_personaggio(str(x["fig"]), Vector2(cx, piede_y), fh, Color(1, 1, 1, a * ent))
+		draw_string(font_m, Vector2(cx - cw / 2.0, piede_y + 24), str(x["nome"]), HORIZONTAL_ALIGNMENT_CENTER, cw, 20, Color(0.96, 0.92, 0.82, a * ent))
+		# le banconote promesse volano dal Presidente e restano sul personaggio
+		var pm := int(x["promessi"])
+		if pm > 0:
+			var k := clampf((t - 0.9 - i * 0.35) / 1.0, 0.0, 1.0)
+			if k > 0.0:
+				var dest := Vector2(cx + cw * 0.22, piede_y - fh * 0.25)
+				var e := k * k * (3.0 - 2.0 * k)
+				var pp := cp.lerp(dest, e) - Vector2(0, sin(PI * e) * 80.0)
+				for j in mini(pm, 6):
+					draw_set_transform(pp + Vector2(j * 5 - 12, -j * 4), -0.15 + j * 0.05, Vector2.ONE)
+					_banconota(Vector2(70, 35), a)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				if k >= 1.0:
+					var et := "+%d mil." % pm
+					var tw := font_t.get_string_size(et, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+					var r := Rect2(dest.x - tw / 2.0 - 8, dest.y - 64, tw + 16, 30)
+					draw_rect(r, Color(0.14, 0.3, 0.14, 0.92 * a))
+					draw_string(font_t, Vector2(r.position.x + 8, r.position.y + 23), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.98, 0.83, 0.2, a))
+		# i voti: sotto il personaggio, poi scendono nella riga scelta
+		var sp := Vector2(cx, y_box)
+		var votato := false
+		for lato in [["si", "ts", y_si, Color(0.85, 0.95, 0.8)], ["no", "tn", y_no, Color(1.0, 0.85, 0.8)]]:
+			var v := int(x.get(lato[0], 0))
+			if v <= 0:
+				continue
+			votato = true
+			var k2 := clampf((t - float(x[lato[1]])) / 0.7, 0.0, 1.0)
+			k2 = k2 * k2 * (3.0 - 2.0 * k2)
+			_box_voti(sp.lerp(Vector2(cx, lato[2]), k2), v, "voti", lato[3], a)
+			if lato[0] == "si":
+				tot_si += v
+			else:
+				tot_no += v
+		if not votato:
+			_box_voti(sp, int(x["voti"]), "voti", Color(0.98, 0.83, 0.2), a * ent)
+	# i totali a destra
+	draw_string(font_t, Vector2(z.end.x - 110, y_si + 12), str(tot_si), HORIZONTAL_ALIGNMENT_RIGHT, 80, 34, Color(0.98, 0.83, 0.2, a))
+	draw_string(font_t, Vector2(z.end.x - 110, y_no + 12), str(tot_no), HORIZONTAL_ALIGNMENT_RIGHT, 80, 34, Color(0.98, 0.83, 0.2, a))
+	# l'esito
+	var es: Dictionary = bil["esito"]
+	if not es.is_empty():
+		var k3 := clampf((t - float(es["t"])) * 3.0, 0.0, 1.0)
+		var ok := bool(es["ok"])
+		var testo := "BILANCIO APPROVATO" if ok else "BILANCIO RESPINTO"
+		var c := Color(0.15, 0.5, 0.2, a * k3) if ok else Color(0.85, 0.1, 0.08, a * k3)
+		var yy := minf(y_no + 90, z.end.y - 30)
+		var tw := font_h.get_string_size(testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
+		var bx := z.position.x + (z.size.x - tw) / 2.0
+		draw_rect(Rect2(bx - 20, yy - 52, tw + 40, 68), Color(0.97, 0.94, 0.86, 0.95 * a * k3))
+		draw_rect(Rect2(bx - 20, yy - 52, tw + 40, 68), c, false, 4.0)
+		draw_string(font_h, Vector2(bx, yy), testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 54, c)
+		draw_string(font_m, Vector2(bx + tw + 40, yy - 12), "%d a %d" % [int(es["si"]), int(es["no"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.96, 0.92, 0.82, a * k3))
+	# il Ministro manda la Polizia a imporre il bilancio
+	var fz: Dictionary = bil["forza"]
+	if not fz.is_empty():
+		var tf: float = t - float(fz["t"])
+		draw_rect(z, Color(0.05, 0.03, 0.02, 0.55 * a * clampf(tf * 2.0, 0.0, 1.0)))
+		var e4 := clampf(tf / 1.4, 0.0, 1.0)
+		e4 = 1.0 - pow(1.0 - e4, 3.0)
+		var hh := z.size.y * 0.55
+		var base_y := z.position.y + z.size.y * 0.78
+		_personaggio(str(fz["fig"]), Vector2(z.position.x + z.size.x * 0.25 - (1.0 - e4) * z.size.x * 0.4, base_y), hh, Color(1, 1, 1, a))
+		for j in 4:
+			var e5 := clampf((tf - 0.5 - j * 0.2) / 1.2, 0.0, 1.0)
+			e5 = 1.0 - pow(1.0 - e5, 3.0)
+			var px := z.position.x + z.size.x * (0.5 + j * 0.11) + (1.0 - e5) * z.size.x * 0.5
+			_personaggio("personaggi/squadra", Vector2(px, base_y + j % 2 * 14), hh * 0.7, Color(1, 1, 1, a * e5), true)
+		if tf > 2.2:
+			var k6 := clampf((tf - 2.2) * 4.0, 0.0, 1.0)
+			var tt := "IMPOSTO CON LA FORZA!"
+			var tw2 := font_h.get_string_size(tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 60).x
+			draw_set_transform(Vector2(z.position.x + z.size.x / 2.0, z.position.y + z.size.y * 0.3), -0.12, Vector2.ONE * (1.8 - 0.8 * k6))
+			draw_rect(Rect2(-tw2 / 2.0 - 20, -56, tw2 + 40, 74), Color(0.97, 0.94, 0.86, 0.95 * a * k6))
+			draw_rect(Rect2(-tw2 / 2.0 - 20, -56, tw2 + 40, 74), Color(0.12, 0.2, 0.55, a * k6), false, 5.0)
+			draw_string(font_h, Vector2(-tw2 / 2.0, 6), tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 60, Color(0.12, 0.2, 0.55, a * k6))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			draw_string(font_m, Vector2(z.position.x, z.position.y + z.size.y * 0.3 + 60), str(fz["nome"]) + " manda la Polizia a occupare il Parlamento", HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 24, Color(0.96, 0.92, 0.82, a * k6))

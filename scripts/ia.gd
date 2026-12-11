@@ -668,7 +668,9 @@ func _azione_golpe(g: int, d: Dictionary):
 	var ribellione: bool = m.fase_golpe == 0
 	if ribellione and not m.G[g]["ribelle"]:
 		# entro nella rivolta se sono scontento e i ribelli sembrano forti
-		var vuole: bool = fid(g, m.presidente) < -1.5 and r() < bastardo(g) * 0.7 and _forza_militare(g) >= 4
+		# chi è scontento del Presidente (o semplicemente bastardo) si unisce: un Golpe con un solo ribelle è già perso
+		var scontento: bool = fid(g, m.presidente) < -0.5 or r() < bastardo(g) * 0.4
+		var vuole: bool = scontento and r() < 0.25 + bastardo(g) * 0.4 and _forza_militare(g) >= 2
 		if not vuole:
 			return "fine"
 	var lato := schieramento(g)

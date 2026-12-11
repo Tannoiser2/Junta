@@ -112,8 +112,49 @@ function sala() {
   }
   h += '</div><div class="box centro">Le famiglie si siedono. Quando ci siete tutti, la partita si avvia dalla TV (o da qui).</div>';
   h += '<button class="forte" id="via">INIZIA LA PARTITA</button>';
+  h += selfieUI();
   app.innerHTML = h;
   document.getElementById('via').onclick = () => { suona('tocca'); atto('via', {}); };
+  collegaSelfie();
+}
+
+// ------------------------------------------------------------------ selfie: il tuo ritratto sulla TV finché non hai un ruolo
+let selfieInviato = false;
+function selfieUI() {
+  const f = localStorage.getItem('junta_selfie') || '';
+  return `<div class="box centro selfie">${f ? `<img src="${f}" alt="">` : ''}
+    <label class="bottone">${f ? 'Rifai il selfie' : 'Fai un selfie per la TV'}<input id="selfie" type="file" accept="image/*" capture="user" hidden></label>
+    <div class="tenue">Sulla TV comparirà la tua faccia finché non avrai un incarico.</div></div>`;
+}
+function collegaSelfie() {
+  const inp = document.getElementById('selfie');
+  if (!inp) return;
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0];
+    if (!file) return;
+    const im = new Image();
+    im.onload = () => {
+      const lato = 200;
+      const cv = document.createElement('canvas');
+      cv.width = lato; cv.height = lato;
+      const g = cv.getContext('2d');
+      const m = Math.min(im.width, im.height);
+      g.drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, lato, lato);
+      const dati = cv.toDataURL('image/jpeg', 0.72);
+      localStorage.setItem('junta_selfie', dati);
+      atto('foto', { f: dati });
+      selfieInviato = true;
+      suona('si');
+      disegna();
+    };
+    im.src = URL.createObjectURL(file);
+  };
+}
+function mandaSelfie() {
+  // la TV non tiene le foto: gliela rimando quando mi collego
+  if (selfieInviato || slot < 0) return;
+  const f = localStorage.getItem('junta_selfie');
+  if (f) { atto('foto', { f }); selfieInviato = true; }
 }
 
 // ------------------------------------------------------------------ partita
@@ -417,7 +458,7 @@ function rispondi(d, v) {
 function disegna() {
   if (!S) { app.innerHTML = `${testata()}<div class="box centro attesa">In attesa della TV...</div>`; return; }
   if (slot < 0) { schermataNome(); return; }
-  if (S.fase === 'sala') { sala(); return; }
+  if (S.fase === 'sala') { mandaSelfie(); sala(); return; }
   if (S.fase !== 'gioco' || !S.P) { app.innerHTML = `${testata()}<div class="box centro">La TV è nel menu.</div>`; return; }
   if (!mappaImg) { mappaImg = new Image(); mappaImg.src = img('mappa'); }   // pronta per quando si muovono le truppe
   io = -1;
@@ -436,9 +477,12 @@ function disegna() {
   else h += '<div class="box centro attesa">Tocca agli altri... guarda la TV.</div>';
   h += situazione() + mano() + altri() + diario();
   h += `<button id="cons">${consigliSi ? 'Nascondi i consigli' : 'Mostra i consigli'}</button>`;
+  h += selfieUI();
   if (ingrandita) h += `<div class="grande" id="grande"><img src="${img(ingrandita)}" alt=""></div>`;
   app.innerHTML = h;
   collega(doms[0]);
+  collegaSelfie();
+  mandaSelfie();
 }
 function collega(d) {
   const $ = (s) => app.querySelectorAll(s);

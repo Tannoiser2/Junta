@@ -51,6 +51,7 @@ var lento := 1.0             # moltiplica tutte le pause (lo schermo lo alza per
 var frena: Callable          # se restituisce true, le pause si allungano finché lo schermo non ha finito di mostrare
 signal attentato(g: int, vittima: int, carta: String, luogo: String, luogo_vero: String, esito: String, testo: String)
 signal fine_attentati
+signal scena_bilancio(evento: String, dati: Dictionary)   # apri, voto, esito, forza, chiudi
 signal fucilazione(p: int, g: int)
 var opz := {}
 var storia: Array = []       # mosse e combattimenti per il replay finale dei golpe
@@ -751,6 +752,9 @@ func votazione(titolo: String, opzioni_: Array, primo: int, con_uffici := true, 
 							usate[g]["i:" + c] = true
 						else:
 							scarta(g, c)
+				if somma_v > 0 and tipo == "bilancio":
+					scena_bilancio.emit("voto", {"g": g, "o": o, "voti": somma_v})
+					await pausa(1.3)
 				if somma_v > 0:
 					tot[o] += somma_v
 					dettagli.append({"g": g, "o": o, "voti": somma_v})
@@ -1001,9 +1005,13 @@ func bilancio(pescate: Array) -> void:
 	promesse = proposta
 	_annuncia_bilancio(p, proposta)
 	await reazioni_bilancio(p, proposta)
+	await _apri_scena_bilancio(p, proposta)
 	var r := await votazione("Bilancio di %s" % nome(p), [opzione("si", "Approvato"), opzione("no", "Respinto")], p, true, true, "bilancio")
 	var approvato: bool = r["tot"]["si"] > r["tot"]["no"] or (r["tot"]["si"] == r["tot"]["no"])
+	scena_bilancio.emit("esito", {"si": int(r["tot"]["si"]), "no": int(r["tot"]["no"]), "ok": approvato})
+	await pausa(3.6)
 	if approvato:
+		scena_bilancio.emit("chiudi", {})
 		nota("Il Bilancio è approvato (%d sì, %d no)." % [r["tot"]["si"], r["tot"]["no"]], "voto")
 		annuncio.emit("Bilancio approvato", "%d sì, %d no" % [r["tot"]["si"], r["tot"]["no"]])
 		await _distribuisci(p, proposta)
@@ -1037,8 +1045,12 @@ func bilancio(pescate: Array) -> void:
 		nota("%s gioca «Budget alternativo»: riceve 7 banconote dal Presidente e propone un nuovo bilancio." % nome(alt), "carta")
 		proposta2 = await chiedi_bilancio(alt, date, "Budget alternativo: come spartisci queste banconote?")
 		_annuncia_bilancio(alt, proposta2)
+		await _apri_scena_bilancio(alt, proposta2)
 		var r2 := await votazione("Budget alternativo", [opzione("si", "Approvato"), opzione("no", "Respinto")], p, true, true, "bilancio")
+		scena_bilancio.emit("esito", {"si": int(r2["tot"]["si"]), "no": int(r2["tot"]["no"]), "ok": r2["tot"]["si"] >= r2["tot"]["no"]})
+		await pausa(3.6)
 		if r2["tot"]["si"] >= r2["tot"]["no"]:
+			scena_bilancio.emit("chiudi", {})
 			nota("Il Budget alternativo è approvato.", "voto")
 			await _distribuisci(alt, proposta2)
 			return
@@ -1051,6 +1063,9 @@ func bilancio(pescate: Array) -> void:
 		var v = await chiedi(m, {"tipo": "forza_bilancio", "t": "Bilancio respinto. Mandi la Polizia ad occupare il Parlamento per imporlo?", "opz": o,
 			"proposta": proposta, "img": "ruoli/ministro"})
 		if str(v) == "p" or (str(v) == "a" and alt >= 0):
+			scena_bilancio.emit("forza", {"m": m})
+			await pausa(5.0)
+			scena_bilancio.emit("chiudi", {})
 			banca = "pranzo"
 			nota("%s fa occupare il Parlamento dalla Polizia: il bilancio passa con la forza. La banca chiude per pranzo." % nome(m), "golpe")
 			annuncio.emit("La Polizia occupa il Parlamento!", "Il bilancio passa con la forza")
@@ -1061,12 +1076,22 @@ func bilancio(pescate: Array) -> void:
 				await _distribuisci(alt, proposta2)
 			polizia_in_parlamento = true
 			return
+	scena_bilancio.emit("chiudi", {})
 	if alt >= 0:
 		nota("Nessuno impone un bilancio: %s si tiene le banconote del Budget alternativo." % nome(alt))
 	banca = "ferie"
 	nota("Nessun bilancio: %s si tiene tutto e la banca chiude per ferie." % nome(p))
 
 var polizia_in_parlamento := false
+
+## la scena del Bilancio: i personaggi in fila con i loro voti, le banconote promesse che volano su di loro
+func _apri_scena_bilancio(p: int, proposta: Dictionary) -> void:
+	var gente := []
+	for g in ordine_da(p):
+		if attivo(g):
+			gente.append({"g": g, "voti": voti_totali(g), "promessi": int(proposta.get(g, proposta.get(str(g), 0)))})
+	scena_bilancio.emit("apri", {"p": p, "gente": gente})
+	await pausa(4.0)
 
 func _annuncia_bilancio(p: int, proposta: Dictionary) -> void:
 	var parti_ := []

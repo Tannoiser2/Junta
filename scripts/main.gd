@@ -531,7 +531,7 @@ func _nuovo_motore() -> void:
 		effetti.zona = rett_mappa
 		effetti.attentato({"luogo": l, "vittima": ritratto(v), "vnome": motore.nome(v), "presente": l == lv,
 			"mandante": ritratto(g), "snome": motore.nome(g), "esito": esito, "testo": testo,
-			"sicario": "pedine/polizia" if c == "squadra" else "personaggi/" + c,
+			"sicario": "personaggi/squadra" if c == "squadra" else "personaggi/" + c,
 			"snome_sicario": "Squadra della Morte" if c == "squadra" else str(Dati.CARTE[c]["n"])})
 		rete.suono("spari" if esito in ["ucciso", "rivolta"] else "tocca"))
 	motore.rivela_luoghi.connect(func():
@@ -547,6 +547,7 @@ func _nuovo_motore() -> void:
 		effetti.zona = rett_mappa
 		effetti.mostra_luoghi(righe))
 	motore.fine_attentati.connect(func(): effetti.chiudi_luoghi())
+	motore.scena_bilancio.connect(_scena_bilancio)
 	motore.fucilazione.connect(func(p, g):
 		effetti.zona = rett_mappa
 		var fig := ritratto(g)
@@ -579,6 +580,29 @@ func _punto_svizzera(g: int) -> Vector2:
 		var r: Rect2 = rett_g[g]
 		return r.position + Vector2(r.size.x * 0.75, 86)
 	return _punto(-1)
+
+func _scena_bilancio(ev: String, d: Dictionary) -> void:
+	effetti.zona = rett_mappa
+	match ev:
+		"apri":
+			var gente := []
+			for x in d["gente"]:
+				var g := int(x["g"])
+				gente.append({"g": g, "fig": ritratto(g), "nome": motore.nome(g), "voti": int(x["voti"]), "promessi": int(x["promessi"])})
+			effetti.bilancio_apri({"p": int(d["p"]), "pnome": motore.nome(int(d["p"])), "gente": gente})
+			rete.suono("soldi")
+		"voto":
+			effetti.bilancio_voto(int(d["g"]), str(d["o"]), int(d["voti"]))
+			rete.suono("tocca")
+		"esito":
+			effetti.bilancio_esito(d)
+			rete.suono("si" if d["ok"] else "no")
+		"forza":
+			var m := int(d["m"])
+			effetti.bilancio_forza({"fig": "personaggi/ministro", "nome": motore.nome(m)})
+			rete.suono("tamburo")
+		"chiudi":
+			effetti.bilancio_chiudi()
 
 ## dove si posano le banconote che restano su un personaggio (a destra nel suo pannello)
 func _punto_soldi(g: int) -> Vector2:
@@ -629,7 +653,12 @@ func _sfilata() -> void:
 		for h in motore.ordine_da(maxi(motore.leader, 0)):
 			if not motore.attivo(h):
 				continue
-			var x := {"g": h, "nome": motore.nome(h), "parte": "", "t": 0.0}
+			var cc := 0
+			for ce in Dati.CENTRI_POTERE:
+				var gs := motore.giocatori_in(ce)
+				if gs.size() == 1 and int(gs[0]) == h:
+					cc += 1
+			var x := {"g": h, "nome": motore.nome(h), "parte": "", "t": 0.0, "centri": cc}
 			if h == motore.presidente:
 				x["img"] = "ruoli/presidente"
 				x["img2"] = "ruoli/presidente"
@@ -715,6 +744,21 @@ func _prova_effetti() -> void:
 		await get_tree().create_timer(1.5).timeout
 		motore.leader = 4
 		motore.fucilazione.emit(1, 4)
+		await get_tree().create_timer(7.0).timeout
+		motore.uffici["ministro"] = 3
+		var gente := []
+		for g in motore.n():
+			gente.append({"g": g, "voti": motore.voti_totali(g), "promessi": [0, 0, 3, 2, 1][g % 5]})
+		motore.scena_bilancio.emit("apri", {"p": 1, "gente": gente})
+		await get_tree().create_timer(4.5).timeout
+		for g in motore.n():
+			motore.scena_bilancio.emit("voto", {"g": g, "o": "si" if g % 2 == 0 else "no", "voti": 3 + g})
+			await get_tree().create_timer(1.0).timeout
+		motore.scena_bilancio.emit("esito", {"si": 9, "no": 10, "ok": false})
+		await get_tree().create_timer(3.0).timeout
+		motore.scena_bilancio.emit("forza", {"m": 3})
+		await get_tree().create_timer(4.0).timeout
+		motore.scena_bilancio.emit("chiudi", {})
 
 ## prova: si salta subito a un Golpe (per controllare effetti e animazioni)
 func _prova_golpe() -> void:
@@ -811,18 +855,13 @@ func ritratto(g: int) -> String:
 	var uf := motore.uffici_di(g)
 	for u in ["ministro", "ammiraglio", "aviazione", "generale1", "generale2", "generale3"]:
 		if uf.has(u):
-			ultimo_ritratto[g] = u
 			return "personaggi/" + u + ("_ribelle" if rib else "")
 	if g == motore.leader and motore.fase_golpe >= 0:
 		return "personaggi/primo_ribelle"
-	# senza incarico: il personaggio che aveva l'ultima volta; all'inizio uno per famiglia
-	var u2: String = ultimo_ritratto.get(g, "")
-	if u2 == "":
-		var tutti := ["generale1", "ministro", "ammiraglio", "aviazione", "generale2", "generale3", "presidente"]
-		u2 = tutti[Dati.FAMIGLIE.find(motore.G[g]["fam"]) % tutti.size()]
-	if u2 == "presidente":
-		return "personaggi/presidente"
-	return "personaggi/" + u2 + ("_ribelle" if rib else "")
+	# senza incarico: il selfie (se gioca dal telefono e l'ha fatto) oppure lo stemma della famiglia
+	if g < gioc_posti.size() and tex.has("selfie:%d" % int(gioc_posti[g].get("slot", -1))):
+		return "selfie:%d" % int(gioc_posti[g]["slot"])
+	return "famiglie/" + motore.G[g]["fam"]
 
 func _area_cliccata(a: String) -> void:
 	var d := domanda_attiva()
@@ -934,8 +973,8 @@ func _barra(P: Dictionary, W: float, h: float) -> void:
 		schermo = "menu"
 		ridisegna())
 
-## un personaggio: in alto il nome e la famiglia; sotto il ritratto scontornato (appoggiato al fondo del box),
-## gli incarichi e le influenze grandi, e a destra lo stato e i soldi
+## un personaggio: in alto il nome, la famiglia e (tra parentesi) gli incarichi; sotto il ritratto appoggiato al fondo,
+## le carte influenza, e a destra i voti e le informazioni
 func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -> void:
 	var x_: Dictionary = P["g"][g]
 	rett_g[g] = Rect2(x, y, w, h)
@@ -946,37 +985,58 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	_riq(radice, x, y, w, h, fondo, BANANA if pres else c, 4 if pres else 3, 10)
 	_riq(radice, x, y, 9, h, c, c, 0, 4)
 	var grigio := Color(0.45, 0.45, 0.45) if morto else Color.WHITE
-	# riga del nome: nome e, di seguito, la famiglia
+	# riga del nome: nome, famiglia e incarichi sulla stessa linea di base
 	var pxn := 22 if h > 120 else 19
 	var nome: String = x_["n"]
-	var nw := minf(font_t.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, pxn).x + 4, w - 150)
-	# i voti, bene in vista nell'angolo in alto a destra
-	var vt := int(x_.get("vt", 0))
-	var bw := 104.0
-	_riq(radice, x + w - bw - 6, y + 5, bw, 40, BANANA if vt > 0 else Color(0.8, 0.76, 0.66), INCH, 2, 8)
-	_et(radice, str(vt), 28, ROSSO if vt > 0 else LEGNO2, x + w - bw - 2, y + 4, 46, font_t, true)
-	_et(radice, "VOTI" if vt != 1 else "VOTO", 17, INCH, x + w - bw + 42, y + 14, 56, font_m)
-	_et(radice, nome, pxn, INCH, x + 16, y + 3, nw, font_t)
+	var nw := font_t.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, pxn).x + 6
+	var asc_n := font_t.get_ascent(pxn)
+	var pxf := pxn - 4
+	var asc_f := font_m.get_ascent(pxf)
 	var fam: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "")
-	_et(radice, fam, pxn - 3, LEGNO2, x + 22 + nw, y + 7, w - nw - 140, font_m)
-	var top := y + pxn * 1.45 + 4
+	var uff: Array = x_["u"].duplicate()
+	if pres:
+		uff.push_front("presidente")
+	if pres and P.get("cug", "") != "" and not uff.has(P["cug"]):
+		uff.append(P["cug"])
+	var ruoli := []
+	for u in uff:
+		if not in_volo.has("%d:%s" % [g, u]):
+			ruoli.append(Dati.NOMI_UFFICI_BREVI.get(u, u))
+	var tr := (" (" + ", ".join(ruoli) + ")") if not ruoli.is_empty() else ""
+	var resto := fam + tr
+	var y0 := y + 4
+	_et(radice, nome, pxn, INCH, x + 16, y0, nw, font_t)
+	var spazio := w - 32 - nw
+	var rw := font_m.get_string_size(resto, HORIZONTAL_ALIGNMENT_LEFT, -1, pxf).x
+	# la famiglia allineata alla base del nome (font diversi: si allineano le linee di base)
+	var yf := y0 + asc_n - asc_f
+	var top := y0 + pxn * 1.4
+	if rw <= spazio:
+		_et(radice, resto, pxf, LEGNO2, x + 18 + nw, yf, spazio, font_m)
+	else:
+		_et(radice, fam, pxf, LEGNO2, x + 18 + nw, yf, spazio, font_m)
+		if tr != "":
+			_et(radice, tr.strip_edges(), pxf - 1, ROSSO, x + 16, top - 2, w - 30, font_m)
+			top += pxf * 1.3
 	var hh := y + h - top - 4
-	# ritratto, appoggiato al fondo del box (le figure sono tagliate dalla balaustra della carta)
+	# ritratto: la figura del ruolo, oppure (senza ruolo) il selfie o lo stemma della famiglia
 	var rit := ritratto(g)
-	var pw := minf(hh * 0.8, w * 0.25)
-	if rit.begins_with("famiglie/"):
-		var e := minf(pw, hh)
+	var pw := minf(hh * 1.0, w * 0.27)
+	if rit.begins_with("famiglie/") or rit.begins_with("selfie:"):
+		var e := minf(pw, hh) * 0.9
 		_fig(radice, rit, x + 12 + (pw - e) / 2.0, top + (hh - e) / 2.0, e, e, grigio)
 	else:
 		_ritratto_basso(rit, x + 11, top, pw, y + h - 3 - top, grigio)
-		var e2 := minf(32.0, hh * 0.28)
+		var e2 := minf(30.0, hh * 0.28)
 		_fig(radice, "famiglie/" + x_["f"], x + 12, y + h - e2 - 5, e2, e2, grigio)
-	# a destra: stato e soldi, uno sotto l'altro
-	var sw := 108.0
+	# a destra: i voti, poi stato e soldi
+	var sw := 112.0
 	var sx := x + w - sw - 6
+	var vt := int(x_.get("vt", 0))
+	_riq(radice, sx, top, sw, 38, BANANA if vt > 0 else Color(0.8, 0.76, 0.66), INCH, 2, 8)
+	_et(radice, str(vt), 26, ROSSO if vt > 0 else LEGNO2, sx + 2, top - 1, 46, font_t, true)
+	_et(radice, "VOTI" if vt != 1 else "VOTO", 16, INCH, sx + 48, top + 8, 60, font_m)
 	var righe := []
-	if pres:
-		righe.append(["PRESIDENTE", ROSSO])
 	if morto:
 		righe.append(["MORTO", ROSSO])
 	if x_["e"] != "":
@@ -986,28 +1046,18 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	righe.append(["tasca: %d banc." % int(x_["sb"]), INCH])
 	righe.append(["Svizzera: %d banc." % int(x_["cb"]), VERDE])
 	righe.append(["%d carte in mano" % int(x_["mano"]), LEGNO2])
-	if g < gioc_posti.size():
-		righe.append([{"schermo": "da questo schermo", "tel": "dal telefono", "ia": "giocatore finto"}.get(gioc_posti[g]["tipo"], ""), LEGNO2])
-	var ry := maxf(top, y + 50)
+	var ry := top + 42
 	for r in righe:
-		if ry + 18 > y + h:
+		if ry + 17 > y + h:
 			break
 		_et(radice, r[0], 15, r[1], sx, ry, sw, font_m)
-		ry += 19
-	# incarichi e influenze, grandi; se non ci stanno si sovrappongono un po'
+		ry += 18
+	# le carte influenza (le carte ruolo non servono: il ruolo è scritto accanto al nome)
 	var cx := x + pw + 18
-	var aw := sx - cx - 6
+	var aw := sx - cx - 8
 	var ch := minf(hh, 190.0)
 	var cw := ch * 0.65
 	var carte := []
-	var uff: Array = x_["u"].duplicate()
-	if pres:
-		uff.push_front("presidente")
-	if pres and P.get("cug", "") != "" and not uff.has(P["cug"]):
-		uff.append(P["cug"])
-	for u in uff:
-		if not in_volo.has("%d:%s" % [g, u]):
-			carte.append("ruoli/" + u + ("_ribelle" if x_["r"] and u != "presidente" else ""))
 	for cid in x_["infl"]:
 		carte.append("carte/" + cid)
 	if not carte.is_empty():
@@ -1723,11 +1773,31 @@ func _g_di_slot(slot: int) -> int:
 			return g
 	return -1
 
+## il selfie fatto col telefono: diventa il ritratto di chi non ha (ancora) un ruolo
+func _selfie(slot: int, v: String) -> void:
+	var d = JSON.parse_string(Dati.svela(v, str(posti[slot]["uid"]) + ":" + rete.codice))
+	if not (d is Dictionary):
+		return
+	var f := str(d.get("f", ""))
+	var i := f.find("base64,")
+	if i < 0:
+		return
+	var im := Image.new()
+	if im.load_jpg_from_buffer(Marshalls.base64_to_raw(f.substr(i + 7))) != OK:
+		return
+	var t := ImageTexture.create_from_image(im)
+	tex["selfie:%d" % slot] = t
+	effetti.tex["selfie:%d" % slot] = t
+	sporco = true
+
 func _atto(slot: int, k: String, v: String) -> void:
 	if not posti.has(slot):
 		return
 	if k == "via" and schermo == "sala":
 		inizia_partita()
+		return
+	if k == "foto":
+		_selfie(slot, v)
 		return
 	if motore == null:
 		return

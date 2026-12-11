@@ -248,14 +248,35 @@ def personaggi(materiale):
     fronte = Image.open(os.path.join(cart, 'httpimgurcomLcPZJ8Mpng copia.jpg')).convert('RGB')
     retro = Image.open(os.path.join(cart, 'httpimgurcomkoP2x6hpng copia.jpg')).convert('RGB')
     os.makedirs(os.path.join(OUT, 'personaggi'), exist_ok=True)
+    # tutti i personaggi dei ruoli sulla stessa tela (stesso ritaglio): così hanno tutti la stessa scala
+    tele = {}
     for i, (rid, *_r) in enumerate(RUOLI):
         for lato, foglio in (('', fronte), ('_ribelle', retro)):
             if lato and rid in ('presidente', 'primo_ribelle'):
                 continue
             c = foglio.crop((i * 500 + 22, 130, i * 500 + 478, 655))
-            o = _piu_grande(remove(c, session=s))
-            o.thumbnail((360, 420), Image.LANCZOS)
-            salva(o, os.path.join(OUT, 'personaggi', rid + lato + '.webp'), 88)
+            a_ = np.array(remove(c, session=s))
+            al = (a_[..., 3] > 100).astype(np.uint8)
+            n, lab, st, _ = cv2.connectedComponentsWithStats(al, 8)
+            if n > 1:
+                k = 1 + np.argmax(st[1:, cv2.CC_STAT_AREA])
+                m = cv2.dilate((lab == k).astype(np.uint8) * 255, np.ones((7, 7), np.uint8))
+                a_[..., 3] = np.minimum(a_[..., 3], m)
+            tele[rid + lato] = Image.fromarray(a_)
+    box = None
+    for im in tele.values():
+        b_ = im.getbbox()
+        box = b_ if box is None else (min(box[0], b_[0]), min(box[1], b_[1]), max(box[2], b_[2]), max(box[3], b_[3]))
+    for nome, im in tele.items():
+        im = im.crop(box)
+        im = im.resize((round(im.width * 420 / im.height), 420), Image.LANCZOS)
+        salva(im, os.path.join(OUT, 'personaggi', nome + '.webp'), 88)
+    # la Squadra della Morte: il poliziotto dei disegni delle unità
+    pol = os.path.join(os.path.dirname(__file__), '..', 'sorgenti', 'unita', '04_Polizia.png')
+    if os.path.exists(pol):
+        o = _piu_grande(remove(Image.open(pol).convert('RGB'), session=s))
+        o.thumbnail((360, 420), Image.LANCZOS)
+        salva(o, os.path.join(OUT, 'personaggi', 'squadra.webp'), 88)
     # gli assassini dalle carte italiane (riquadri scelti a mano sulle illustrazioni)
     box = {'ass_psicotico': (200, 130, 412, 470), 'ass_straniero': (238, 92, 416, 548), 'ass_monarchico': (250, 150, 416, 625)}
     for a in ['ass_straniero', 'ass_ministro', 'ass_monarchico', 'ass_paparazzo', 'ass_professionista', 'ass_psicotico', 'ass_scassinatore', 'ass_dilettante']:

@@ -49,6 +49,7 @@ for (let i = 0; i < NT; i++) {
   p.on('pageerror', (e) => errori.push(`tel${i} pageerror: ` + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errori.push(`tel${i}: ` + m.text()); });
   await p.addInitScript((n) => localStorage.setItem('junta_nome', n), nomi[i]);
+  if (i === 0 && process.env.SELFIE) await p.addInitScript((f) => localStorage.setItem('junta_selfie', f), fs.readFileSync(process.env.SELFIE, 'utf8'));
   await p.goto(`http://localhost:8766/telefono.html?s=${codice}&rete=locale`);
   for (let k = 0; k < 30; k++) {
     await p.waitForTimeout(1000);
