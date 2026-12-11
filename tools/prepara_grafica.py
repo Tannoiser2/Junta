@@ -267,9 +267,15 @@ def personaggi(materiale):
     for im in tele.values():
         b_ = im.getbbox()
         box = b_ if box is None else (min(box[0], b_[0]), min(box[1], b_[1]), max(box[2], b_[2]), max(box[3], b_[3]))
+    # stessa tela per tutti, ma ogni figura centrata in orizzontale (alcune nella carta stanno di lato)
+    larga = max(im.getbbox()[2] - im.getbbox()[0] for im in tele.values())
+    alta = box[3] - box[1]
     for nome, im in tele.items():
-        im = im.crop(box)
-        im = im.resize((round(im.width * 420 / im.height), 420), Image.LANCZOS)
+        b_ = im.getbbox()
+        tela = Image.new('RGBA', (larga, alta), (0, 0, 0, 0))
+        fig = im.crop((b_[0], box[1], b_[2], box[3]))
+        tela.paste(fig, ((larga - fig.width) // 2, 0), fig)
+        im = tela.resize((round(larga * 420 / alta), 420), Image.LANCZOS)
         salva(im, os.path.join(OUT, 'personaggi', nome + '.webp'), 88)
     # la Squadra della Morte: il poliziotto dei disegni delle unità
     pol = os.path.join(os.path.dirname(__file__), '..', 'sorgenti', 'unita', '04_Polizia.png')

@@ -55,8 +55,12 @@ func aggiorna(p: Dictionary) -> void:
 		adatta()
 	queue_redraw()
 
-func evidenzia(aree: Array) -> void:
+var evid_da := ""
+
+## le aree che si possono scegliere (tutta l'area illuminata) e, se si muove, frecce dall'unità verso di esse
+func evidenzia(aree: Array, da := "") -> void:
 	evid = aree
+	evid_da = da
 	queue_redraw()
 
 func lampo(a: String, colore := Color(1, 0.4, 0.1)) -> void:
@@ -98,20 +102,27 @@ func disposizione() -> Array:
 		gruppi[a][k].append(int(u["id"]))
 	var r := []   # [pos, tipo, capo, ids]
 	for a in gruppi:
-		var base := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1])
 		var ks: Array = gruppi[a].keys()
 		ks.sort()
-		var nn := ks.size()
-		var per_riga := mini(nn, 4)
-		for i in nn:
-			var riga := i / 4
-			var col := i % 4
-			var nr := mini(per_riga, nn - riga * 4)
-			var p := base + Vector2((col - (nr - 1) / 2.0) * 150.0, -30.0 + riga * 150.0)
+		var posti := Dati.posti_area(a, ks.size())
+		for i in ks.size():
 			var k: String = ks[i]
 			var pz := k.split("|")
-			r.append([p, pz[1], int(pz[0]), gruppi[a][k]])
+			r.append([posti[i], pz[1], int(pz[0]), gruppi[a][k]])
 	return r
+
+func _freccia(a: Vector2, b: Vector2, c: Color) -> void:
+	var d := (b - a)
+	var l := d.length()
+	if l < 60:
+		return
+	var u := d / l
+	var a2 := a + u * 70.0
+	var b2 := b - u * 90.0
+	var n := Vector2(-u.y, u.x)
+	draw_line(a2, b2 - u * 40.0, Color(0, 0, 0, 0.5), 22.0)
+	draw_line(a2, b2 - u * 40.0, c, 14.0)
+	draw_colored_polygon(PackedVector2Array([b2, b2 - u * 60.0 + n * 34.0, b2 - u * 60.0 - n * 34.0]), c)
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.16, 0.1, 0.07))
@@ -121,14 +132,29 @@ func _draw() -> void:
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	_segnalini()
-	# aree selezionabili
+	# aree selezionabili: l'area intera illuminata, il contorno che pulsa
+	var pk := 0.5 + 0.5 * sin(t * 5.0)
 	for a in evid:
-		if not Dati.AREE.has(a):
+		var pv := Dati.poligono(a)
+		if pv.size() < 3:
 			continue
-		var c := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]) + Vector2(0, 40)
-		var k := 0.5 + 0.5 * sin(t * 5.0)
-		draw_arc(c, 120.0 + k * 14.0, 0, TAU, 48, Color(1.0, 0.85, 0.2, 0.9), 10.0)
-		draw_circle(c, 120.0, Color(1.0, 0.85, 0.2, 0.12 + 0.1 * k))
+		draw_colored_polygon(pv, Color(1.0, 0.85, 0.2, 0.2 + 0.14 * pk))
+		var chiuso := pv.duplicate()
+		chiuso.append(pv[0])
+		draw_polyline(chiuso, Color(1.0, 0.85, 0.2, 0.95), 9.0 + 5.0 * pk, true)
+	# da dove si parte: l'area dell'unità in rosso e le frecce verso le destinazioni
+	if evid_da != "" and Dati.AREE.has(evid_da):
+		var pv0 := Dati.poligono(evid_da)
+		if pv0.size() > 2:
+			var ch0 := pv0.duplicate()
+			ch0.append(pv0[0])
+			draw_polyline(ch0, Color(0.9, 0.15, 0.1, 0.95), 12.0, true)
+		var p0 := Vector2(Dati.AREE[evid_da]["p"][0], Dati.AREE[evid_da]["p"][1])
+		for a in evid:
+			if a == evid_da or not Dati.AREE.has(a):
+				continue
+			var p1 := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1])
+			_freccia(p0, p1, Color(0.9, 0.15, 0.1, 0.85 + 0.15 * pk))
 	# lampi (spari, bombe)
 	for l in lampi:
 		if not Dati.AREE.has(l[0]):
@@ -400,6 +426,6 @@ func _gui_input(e: InputEvent) -> void:
 		queue_redraw()
 
 func _clic(p: Vector2) -> void:
-	var a := Dati.area_vicina(_a_mappa(p), 260.0)
+	var a := Dati.area_in(_a_mappa(p))
 	if a != "":
 		area_cliccata.emit(a)

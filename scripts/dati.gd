@@ -137,6 +137,83 @@ static func area_vicina(p: Vector2, massimo := 260.0) -> String:
 				best = k
 	return best
 
+# ------------------------------------------------------------------ contorni delle aree (ricavati dalla mappa con tools/aree_poligoni.py)
+static var _poli := {}
+static var _posti := {}
+
+static func poligono(a: String) -> PackedVector2Array:
+	if _poli.is_empty():
+		var f := FileAccess.open("res://assets/aree_poligoni.json", FileAccess.READ)
+		if f:
+			var d = JSON.parse_string(f.get_as_text())
+			for k in d:
+				var pv := PackedVector2Array()
+				for q in d[k]:
+					pv.append(Vector2(q[0], q[1]))
+				_poli[k] = pv
+	return _poli.get(a, PackedVector2Array())
+
+## l'area che contiene il punto (in pixel della mappa); se nessuna, la più vicina
+static func area_in(p: Vector2) -> String:
+	for k in AREE:
+		var pv := poligono(k)
+		# prima le aree piccole (ambasciate, distretti) che stanno dentro le grandi
+		if AREE[k]["t"] in ["ambasciata", "polizia"] and pv.size() > 2 and Geometry2D.is_point_in_polygon(p, pv):
+			return k
+	for k in AREE:
+		var pv := poligono(k)
+		if pv.size() > 2 and Geometry2D.is_point_in_polygon(p, pv):
+			return k
+	return area_vicina(p)
+
+## dove mettere n gruppi di pedine dentro l'area: punti ben dentro il contorno, vicino al centro
+static func posti_area(a: String, n: int) -> Array:
+	var chiave := "%s|%d" % [a, n]
+	if _posti.has(chiave):
+		return _posti[chiave]
+	var base := Vector2(AREE[a]["p"][0], AREE[a]["p"][1])
+	var pv := poligono(a)
+	var r := []
+	if pv.size() > 2:
+		for passo in [150.0, 125.0, 100.0, 80.0]:
+			var cand := []
+			var margine: float = passo * 0.42
+			var bb := Rect2(pv[0], Vector2.ZERO)
+			for q in pv:
+				bb = bb.expand(q)
+			var y: float = bb.position.y + margine
+			while y < bb.end.y:
+				var x: float = bb.position.x + margine
+				while x < bb.end.x:
+					var q := Vector2(x, y)
+					if Geometry2D.is_point_in_polygon(q, pv) and _dentro_di(q, pv, margine):
+						cand.append(q)
+					x += passo
+				y += passo
+			# griglia allineata al centro dell'area: sposto i candidati vicino a «p»
+			cand.sort_custom(func(u, v): return u.distance_to(base) < v.distance_to(base))
+			if cand.size() >= n:
+				r = cand.slice(0, n)
+				break
+	if r.size() < n:
+		r = []
+		for i in n:
+			var riga := i / 4
+			var col := i % 4
+			var nr := mini(4, n - riga * 4)
+			r.append(base + Vector2((col - (nr - 1) / 2.0) * 150.0, -30.0 + riga * 150.0))
+	# in ordine di lettura (righe dall'alto, poi da sinistra)
+	r.sort_custom(func(u, v): return u.y < v.y - 40 or (absf(u.y - v.y) <= 40 and u.x < v.x))
+	_posti[chiave] = r
+	return r
+
+static func _dentro_di(q: Vector2, pv: PackedVector2Array, m: float) -> bool:
+	for i in pv.size():
+		var c := Geometry2D.get_closest_point_to_segment(q, pv[i], pv[(i + 1) % pv.size()])
+		if c.distance_to(q) < m:
+			return false
+	return true
+
 static func aree_tipo(t: String) -> Array:
 	var r := []
 	for k in AREE:

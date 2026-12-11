@@ -752,7 +752,7 @@ func votazione(titolo: String, opzioni_: Array, primo: int, con_uffici := true, 
 							usate[g]["i:" + c] = true
 						else:
 							scarta(g, c)
-				if somma_v > 0 and tipo == "bilancio":
+				if somma_v > 0 and tipo in ["bilancio", "elezione", "sfiducia"]:
 					scena_bilancio.emit("voto", {"g": g, "o": o, "voti": somma_v})
 					await pausa(1.3)
 				if somma_v > 0:
@@ -839,13 +839,29 @@ func elezione(tipo: String, primo: int) -> void:
 		for h in candidati:
 			o2.append(opzione(str(h), nome(h), {"fam": G[h]["fam"]}))
 		var r := {}
+		# la scena: chi vota in fila con i suoi voti, una riga per ogni candidato
+		var gente := []
+		for g in (giro if tipo == "junta" else ordine_da(primo).filter(func(g): return attivo(g))):
+			gente.append({"g": g, "voti": 1 if tipo == "junta" else voti_totali(g), "promessi": 0})
+		var righe := []
+		for h in candidati:
+			righe.append({"v": str(h), "t": nome(h)})
+		scena_bilancio.emit("apri", {"p": -1, "gente": gente, "opz": righe,
+			"titolo": "LA JUNTA SCEGLIE IL PRESIDENTE" if tipo == "junta" else "ELEZIONE DEL PRESIDENTE"})
+		await pausa(3.0)
 		if tipo == "junta":
 			r = await voto_junta(o2, giro)
 		else:
 			r = await votazione("Elezione del Presidente", o2, primo, tipo != "iniziale", false, "elezione")
 		if r["vince"] != "":
+			scena_bilancio.emit("esito", {"ok": true, "testo": "PRESIDENTE: " + nome(int(r["vince"])).to_upper()})
+			await pausa(3.6)
+			scena_bilancio.emit("chiudi", {})
 			nomina_presidente(int(r["vince"]))
 			return
+		scena_bilancio.emit("esito", {"ok": false, "testo": "PAREGGIO: SI RIVOTA"})
+		await pausa(3.0)
+		scena_bilancio.emit("chiudi", {})
 		if tentativi >= 4:
 			var h := int(r["pari"][rng.randi_range(0, r["pari"].size() - 1)])
 			nota("Dopo troppi pareggi il Parlamento sceglie a sorte.", "voto")
@@ -875,7 +891,9 @@ func voto_junta(o2: Array, giro: Array) -> Dictionary:
 		var v = await chiedi(g, {"tipo": "voto_junta", "t": "La Junta sceglie il nuovo Presidente: un voto a testa.", "opz": o2})
 		if tot.has(str(v)):
 			tot[str(v)] += 1
+			scena_bilancio.emit("voto", {"g": g, "o": str(v), "voti": 1})
 			nota("%s vota per %s." % [nome(g), nome(int(str(v)))], "voto")
+			await pausa(1.3)
 	var mx := -1
 	var vinc := []
 	for k in tot:
@@ -923,9 +941,20 @@ func carta_competenza() -> void:
 			if str(v) == "si":
 				scarta(g, "ev_competenza")
 				nota("%s chiede un voto di sfiducia contro %s!" % [nome(g), nome(presidente)], "carta")
+				var gente := []
+				for h in ordine_da(dopo(presidente)):
+					if attivo(h):
+						gente.append({"g": h, "voti": voti_totali(h), "promessi": 0})
+				scena_bilancio.emit("apri", {"p": -1, "gente": gente, "titolo": "SFIDUCIA A " + nome(presidente).to_upper(),
+					"opz": [{"v": "contro", "t": "Contro"}, {"v": "per", "t": "Per il Presidente"}]})
+				await pausa(3.0)
 				var r := await votazione("Sfiducia al Presidente", [opzione("contro", "Contro il Presidente"), opzione("per", "Per il Presidente")], dopo(presidente), true, false, "sfiducia")
 				var c: int = r["tot"].get("contro", 0)
 				var p: int = r["tot"].get("per", 0)
+				var passa := c > 0 and c * 3 >= (c + p) * 2
+				scena_bilancio.emit("esito", {"ok": not passa, "testo": "IL PRESIDENTE DECADE!" if passa else "SFIDUCIA RESPINTA", "sotto": "%d a %d" % [c, p]})
+				await pausa(3.6)
+				scena_bilancio.emit("chiudi", {})
 				if c > 0 and c * 3 >= (c + p) * 2:
 					nota("Sfiducia approvata: %s decade!" % nome(presidente), "presidente")
 					annuncio.emit("Il Presidente decade!", "%d voti contro, %d a favore" % [c, p])
@@ -1008,7 +1037,7 @@ func bilancio(pescate: Array) -> void:
 	await _apri_scena_bilancio(p, proposta)
 	var r := await votazione("Bilancio di %s" % nome(p), [opzione("si", "Approvato"), opzione("no", "Respinto")], p, true, true, "bilancio")
 	var approvato: bool = r["tot"]["si"] > r["tot"]["no"] or (r["tot"]["si"] == r["tot"]["no"])
-	scena_bilancio.emit("esito", {"si": int(r["tot"]["si"]), "no": int(r["tot"]["no"]), "ok": approvato})
+	scena_bilancio.emit("esito", {"ok": approvato, "testo": "BILANCIO APPROVATO" if approvato else "BILANCIO RESPINTO", "sotto": "%d a %d" % [int(r["tot"]["si"]), int(r["tot"]["no"])]})
 	await pausa(3.6)
 	if approvato:
 		scena_bilancio.emit("chiudi", {})
@@ -1047,7 +1076,8 @@ func bilancio(pescate: Array) -> void:
 		_annuncia_bilancio(alt, proposta2)
 		await _apri_scena_bilancio(alt, proposta2)
 		var r2 := await votazione("Budget alternativo", [opzione("si", "Approvato"), opzione("no", "Respinto")], p, true, true, "bilancio")
-		scena_bilancio.emit("esito", {"si": int(r2["tot"]["si"]), "no": int(r2["tot"]["no"]), "ok": r2["tot"]["si"] >= r2["tot"]["no"]})
+		var ok2: bool = r2["tot"]["si"] >= r2["tot"]["no"]
+		scena_bilancio.emit("esito", {"ok": ok2, "testo": "BUDGET APPROVATO" if ok2 else "BUDGET RESPINTO", "sotto": "%d a %d" % [int(r2["tot"]["si"]), int(r2["tot"]["no"])]})
 		await pausa(3.6)
 		if r2["tot"]["si"] >= r2["tot"]["no"]:
 			scena_bilancio.emit("chiudi", {})
@@ -1090,7 +1120,8 @@ func _apri_scena_bilancio(p: int, proposta: Dictionary) -> void:
 	for g in ordine_da(p):
 		if attivo(g):
 			gente.append({"g": g, "voti": voti_totali(g), "promessi": int(proposta.get(g, proposta.get(str(g), 0)))})
-	scena_bilancio.emit("apri", {"p": p, "gente": gente})
+	scena_bilancio.emit("apri", {"p": p, "gente": gente, "titolo": "IL BILANCIO DI " + nome(p).to_upper(),
+		"opz": [{"v": "si", "t": "Approvato"}, {"v": "no", "t": "Respinto"}]})
 	await pausa(4.0)
 
 func _annuncia_bilancio(p: int, proposta: Dictionary) -> void:

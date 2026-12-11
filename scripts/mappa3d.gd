@@ -618,13 +618,10 @@ func aggiorna(p: Dictionary) -> void:
 	for a in per_area:
 		var ks: Array = per_area[a]
 		ks.sort()
-		var base := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1])
 		var nn := ks.size()
+		var posti := Dati.posti_area(a, nn)
 		for i in nn:
-			var riga := i / 4
-			var col := i % 4
-			var nr := mini(4, nn - riga * 4)
-			var pp := base + Vector2((col - (nr - 1) / 2.0) * 150.0, -30.0 + riga * 150.0)
+			var pp: Vector2 = posti[i]
 			var k: String = ks[i]
 			var pz := k.split("|")
 			var capo := int(pz[1])
@@ -701,31 +698,69 @@ func _gettone(nome: String, q: Array, c: Color) -> void:
 	if not q.is_empty():
 		nn.position = px3(Vector2(q[0], q[1] + 42)) + Vector3(0, 0.025, 0)
 
-func evidenzia(aree: Array) -> void:
+## le aree che si possono scegliere: l'area intera illuminata sul tavolo, e frecce dall'unità che si muove
+func evidenzia(aree: Array, da := "") -> void:
+	if aree == evid and da == get_meta("evid_da", ""):
+		return
 	evid = aree
+	set_meta("evid_da", da)
 	if radice == null:
 		return
 	for a in anelli:
 		a.queue_free()
 	anelli = []
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.82, 0.2, 0.38)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	for a in aree:
-		if not Dati.AREE.has(a):
+		var pv := Dati.poligono(a)
+		if pv.size() < 3:
 			continue
+		var tri := Geometry2D.triangulate_polygon(pv)
+		if tri.is_empty():
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in tri:
+			st.add_vertex(px3(pv[i]) + Vector3(0, 0.012, 0))
 		var n := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.42
-		tm.outer_radius = 0.5
-		n.mesh = tm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.82, 0.2)
-		m.emission_enabled = true
-		m.emission = Color(0.6, 0.45, 0.05)
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		n.mesh = st.commit()
 		n.material_override = m
-		n.scale = Vector3(1, 0.2, 1)
-		n.position = px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1] + 40)) + Vector3(0, 0.02, 0)
 		radice.add_child(n)
 		anelli.append(n)
+	if da != "" and Dati.AREE.has(da):
+		var mf := StandardMaterial3D.new()
+		mf.albedo_color = Color(0.9, 0.15, 0.1)
+		mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var p0 := px3(Vector2(Dati.AREE[da]["p"][0], Dati.AREE[da]["p"][1]))
+		for a in aree:
+			if a == da or not Dati.AREE.has(a):
+				continue
+			var p1 := px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]))
+			var dd := p1 - p0
+			dd.y = 0
+			var l := dd.length()
+			if l < 0.3:
+				continue
+			var u := dd / l
+			var nn := Vector3(-u.z, 0, u.x)
+			var a2 := p0 + u * 0.28
+			var b2 := p1 - u * 0.32
+			var testa := b2 - u * 0.22
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var y := Vector3(0, 0.06, 0)
+			for v in [a2 - nn * 0.05, testa - nn * 0.05, testa + nn * 0.05, a2 - nn * 0.05, testa + nn * 0.05, a2 + nn * 0.05,
+					testa - nn * 0.13, b2, testa + nn * 0.13]:
+				st.add_vertex(v + y)
+			var n := MeshInstance3D.new()
+			n.mesh = st.commit()
+			n.material_override = mf
+			mf.cull_mode = BaseMaterial3D.CULL_DISABLED
+			radice.add_child(n)
+			anelli.append(n)
 
 func lampo(a: String, colore := Color(1, 0.4, 0.1)) -> void:
 	if radice == null or not Dati.AREE.has(a):
@@ -757,8 +792,8 @@ func _process(d: float) -> void:
 			# un piccolo salto mentre si sposta
 			nn.position.y = 0.0
 	for a in anelli:
-		var s := 1.0 + 0.08 * sin(t * 5.0)
-		a.scale = Vector3(s, 0.2, s)
+		if a.material_override and a.material_override.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			a.material_override.albedo_color.a = 0.28 + 0.16 * sin(t * 5.0)
 	for l in lampi:
 		l[1] += d
 		var k: float = l[1] / 1.1
@@ -799,7 +834,7 @@ func _clic(p: Vector2) -> void:
 		return
 	var tt := -o.y / dd.y
 	var hit := o + dd * tt
-	var a := Dati.area_vicina(p3px(hit), 260.0)
+	var a := Dati.area_in(p3px(hit))
 	if a != "":
 		area_cliccata.emit(a)
 

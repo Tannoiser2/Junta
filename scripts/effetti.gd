@@ -72,12 +72,11 @@ func bilancio_voto(g: int, o: String, voti: int) -> void:
 		return
 	for x in bil["gente"]:
 		if x["g"] == g:
-			if o == "si":
-				x["si"] = int(x.get("si", 0)) + voti
-				x["ts"] = bil["t"]
-			else:
-				x["no"] = int(x.get("no", 0)) + voti
-				x["tn"] = bil["t"]
+			if not x.has("vt"):
+				x["vt"] = {}
+				x["tt"] = {}
+			x["vt"][o] = int(x["vt"].get(o, 0)) + voti
+			x["tt"][o] = bil["t"]
 
 func bilancio_esito(d: Dictionary) -> void:
 	if not bil.is_empty():
@@ -572,45 +571,55 @@ func _box_voti(c: Vector2, voti: int, testo: String, fondo: Color, a: float) -> 
 	draw_string(font_t, Vector2(r.position.x + 6, r.position.y + 34), str(voti), HORIZONTAL_ALIGNMENT_CENTER, 44, 28, Color(0.66, 0.14, 0.1, a))
 	draw_string(font_m, Vector2(r.position.x + 52, r.position.y + 30), testo, HORIZONTAL_ALIGNMENT_LEFT, 64, 16, Color(0.16, 0.12, 0.09, a))
 
+const COLORI_RIGHE := [Color(0.16, 0.42, 0.2), Color(0.6, 0.14, 0.1), Color(0.18, 0.3, 0.55), Color(0.5, 0.35, 0.1), Color(0.4, 0.2, 0.45), Color(0.15, 0.4, 0.42), Color(0.45, 0.42, 0.15)]
+
+## le votazioni messe in scena (Bilancio, elezione del Presidente, sfiducia, voto della Junta):
+## i personaggi in fila con i loro voti, poi i voti che scendono nella riga dell'opzione scelta
 func _disegna_bilancio() -> void:
 	var t: float = bil["t"]
 	var z := zona
 	var a := clampf(t * 3.0, 0.0, 1.0)
 	if bil["chiudi"] >= 0:
 		a = clampf(bil["chiudi"] / 0.8, 0.0, 1.0)
-	draw_rect(z, Color(0.05, 0.03, 0.02, 0.88 * a))
-	draw_string(font_t, Vector2(z.position.x, z.position.y + 50), "IL BILANCIO DI " + str(bil["pnome"]).to_upper(), HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 34, Color(0.98, 0.83, 0.2, a))
+	draw_rect(z, Color(0.05, 0.03, 0.02, 0.9 * a))
+	draw_string(font_t, Vector2(z.position.x, z.position.y + 46), str(bil["titolo"]), HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 32, Color(0.98, 0.83, 0.2, a))
 	var gente: Array = bil["gente"]
+	var opz: Array = bil["opz"]
 	var nn := gente.size()
 	if nn == 0:
 		return
-	var etich := 170.0
+	var etich := 230.0
 	var x0 := z.position.x + etich
 	var cw := (z.size.x - etich - 30) / nn
-	var fh := minf(z.size.y * 0.33, cw * 1.25)
-	var piede_y := z.position.y + 70 + fh
-	var y_box := piede_y + 62
-	var y_si := y_box + 70
-	var y_no := y_si + 64
-	# le due righe: approvato e respinto
-	draw_rect(Rect2(z.position.x + 16, y_si - 28, z.size.x - 32, 56), Color(0.16, 0.42, 0.2, 0.55 * a))
-	draw_rect(Rect2(z.position.x + 16, y_no - 28, z.size.x - 32, 56), Color(0.6, 0.14, 0.1, 0.55 * a))
-	draw_string(font_t, Vector2(z.position.x + 26, y_si + 10), "APPROVATO", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96, 0.92, 0.82, a))
-	draw_string(font_t, Vector2(z.position.x + 26, y_no + 10), "RESPINTO", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96, 0.92, 0.82, a))
-	var tot_si := 0
-	var tot_no := 0
+	var riga_h := clampf((z.size.y - 200) * 0.14, 40.0, 58.0)
+	var righe_h := opz.size() * (riga_h + 6)
+	var fh := clampf(z.size.y - 60 - 62 - 30 - righe_h - 70, 90.0, cw * 1.3)
+	var piede_y := z.position.y + 58 + fh
+	var y_box := piede_y + 56
+	var y_righe := y_box + 36 + riga_h / 2.0
 	var cp := Vector2.ZERO
 	for i in nn:
 		if gente[i]["g"] == bil["p"]:
 			cp = Vector2(x0 + (i + 0.5) * cw, piede_y - fh * 0.5)
+	# le righe delle opzioni
+	var ys := {}
+	var tot := {}
+	for j in opz.size():
+		var o: Dictionary = opz[j]
+		var yy := y_righe + j * (riga_h + 6)
+		ys[str(o["v"])] = yy
+		tot[str(o["v"])] = 0
+		var c: Color = COLORI_RIGHE[j % COLORI_RIGHE.size()]
+		draw_rect(Rect2(z.position.x + 16, yy - riga_h / 2.0, z.size.x - 32, riga_h), Color(c, 0.6 * a))
+		draw_string(font_t, Vector2(z.position.x + 26, yy + 8), str(o["t"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, etich - 24, 16, Color(0.96, 0.92, 0.82, a))
 	for i in nn:
 		var x: Dictionary = gente[i]
 		var cx := x0 + (i + 0.5) * cw
 		var ent := clampf((t - i * 0.12) * 3.0, 0.0, 1.0)
 		_personaggio(str(x["fig"]), Vector2(cx, piede_y), fh, Color(1, 1, 1, a * ent))
-		draw_string(font_m, Vector2(cx - cw / 2.0, piede_y + 24), str(x["nome"]), HORIZONTAL_ALIGNMENT_CENTER, cw, 20, Color(0.96, 0.92, 0.82, a * ent))
-		# le banconote promesse volano dal Presidente e restano sul personaggio
-		var pm := int(x["promessi"])
+		draw_string(font_m, Vector2(cx - cw / 2.0, piede_y + 22), str(x["nome"]), HORIZONTAL_ALIGNMENT_CENTER, cw, 19, Color(0.96, 0.92, 0.82, a * ent))
+		# le banconote promesse (Bilancio) volano dal Presidente e restano sul personaggio
+		var pm := int(x.get("promessi", 0))
 		if pm > 0:
 			var k := clampf((t - 0.9 - i * 0.35) / 1.0, 0.0, 1.0)
 			if k > 0.0:
@@ -629,38 +638,34 @@ func _disegna_bilancio() -> void:
 					draw_string(font_t, Vector2(r.position.x + 8, r.position.y + 23), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.98, 0.83, 0.2, a))
 		# i voti: sotto il personaggio, poi scendono nella riga scelta
 		var sp := Vector2(cx, y_box)
-		var votato := false
-		for lato in [["si", "ts", y_si, Color(0.85, 0.95, 0.8)], ["no", "tn", y_no, Color(1.0, 0.85, 0.8)]]:
-			var v := int(x.get(lato[0], 0))
-			if v <= 0:
+		var vt: Dictionary = x.get("vt", {})
+		for o in vt:
+			if not ys.has(o):
 				continue
-			votato = true
-			var k2 := clampf((t - float(x[lato[1]])) / 0.7, 0.0, 1.0)
+			var k2 := clampf((t - float(x["tt"][o])) / 0.7, 0.0, 1.0)
 			k2 = k2 * k2 * (3.0 - 2.0 * k2)
-			_box_voti(sp.lerp(Vector2(cx, lato[2]), k2), v, "voti", lato[3], a)
-			if lato[0] == "si":
-				tot_si += v
-			else:
-				tot_no += v
-		if not votato:
-			_box_voti(sp, int(x["voti"]), "voti", Color(0.98, 0.83, 0.2), a * ent)
-	# i totali a destra
-	draw_string(font_t, Vector2(z.end.x - 110, y_si + 12), str(tot_si), HORIZONTAL_ALIGNMENT_RIGHT, 80, 34, Color(0.98, 0.83, 0.2, a))
-	draw_string(font_t, Vector2(z.end.x - 110, y_no + 12), str(tot_no), HORIZONTAL_ALIGNMENT_RIGHT, 80, 34, Color(0.98, 0.83, 0.2, a))
+			_box_voti(sp.lerp(Vector2(cx, ys[o]), k2), int(vt[o]), "voti" if int(vt[o]) != 1 else "voto", Color(0.97, 0.94, 0.86), a)
+			tot[o] += int(vt[o])
+		if vt.is_empty():
+			_box_voti(sp, int(x["voti"]), "voti" if int(x["voti"]) != 1 else "voto", Color(0.98, 0.83, 0.2), a * ent)
+	for o in tot:
+		draw_string(font_t, Vector2(z.end.x - 110, ys[o] + 12), str(tot[o]), HORIZONTAL_ALIGNMENT_RIGHT, 80, 32, Color(0.98, 0.83, 0.2, a))
 	# l'esito
 	var es: Dictionary = bil["esito"]
 	if not es.is_empty():
 		var k3 := clampf((t - float(es["t"])) * 3.0, 0.0, 1.0)
-		var ok := bool(es["ok"])
-		var testo := "BILANCIO APPROVATO" if ok else "BILANCIO RESPINTO"
+		var ok := bool(es.get("ok", true))
+		var testo := str(es.get("testo", "BILANCIO APPROVATO" if ok else "BILANCIO RESPINTO"))
 		var c := Color(0.15, 0.5, 0.2, a * k3) if ok else Color(0.85, 0.1, 0.08, a * k3)
-		var yy := minf(y_no + 90, z.end.y - 30)
-		var tw := font_h.get_string_size(testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
+		var yy := minf(y_righe + opz.size() * (riga_h + 6) + 46, z.end.y - 14)
+		var tw := font_h.get_string_size(testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 50).x
+		var sub := str(es.get("sotto", ""))
 		var bx := z.position.x + (z.size.x - tw) / 2.0
-		draw_rect(Rect2(bx - 20, yy - 52, tw + 40, 68), Color(0.97, 0.94, 0.86, 0.95 * a * k3))
-		draw_rect(Rect2(bx - 20, yy - 52, tw + 40, 68), c, false, 4.0)
-		draw_string(font_h, Vector2(bx, yy), testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 54, c)
-		draw_string(font_m, Vector2(bx + tw + 40, yy - 12), "%d a %d" % [int(es["si"]), int(es["no"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.96, 0.92, 0.82, a * k3))
+		draw_rect(Rect2(bx - 20, yy - 48, tw + 40, 62), Color(0.97, 0.94, 0.86, 0.95 * a * k3))
+		draw_rect(Rect2(bx - 20, yy - 48, tw + 40, 62), c, false, 4.0)
+		draw_string(font_h, Vector2(bx, yy), testo, HORIZONTAL_ALIGNMENT_LEFT, -1, 50, c)
+		if sub != "":
+			draw_string(font_m, Vector2(bx + tw + 36, yy - 12), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.96, 0.92, 0.82, a * k3))
 	# il Ministro manda la Polizia a imporre il bilancio
 	var fz: Dictionary = bil["forza"]
 	if not fz.is_empty():

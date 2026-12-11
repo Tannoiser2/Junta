@@ -140,7 +140,8 @@ function collegaSelfie() {
       const g = cv.getContext('2d');
       const m = Math.min(im.width, im.height);
       g.drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, lato, lato);
-      const dati = cv.toDataURL('image/jpeg', 0.72);
+      cartoon(g, lato);
+      const dati = cv.toDataURL('image/jpeg', 0.78);
       localStorage.setItem('junta_selfie', dati);
       atto('foto', { f: dati });
       selfieInviato = true;
@@ -150,6 +151,52 @@ function collegaSelfie() {
     im.src = URL.createObjectURL(file);
   };
 }
+// il selfie in stile cartoon, come i personaggi del gioco: colori lisciati e a tinte piatte, saturi e caldi, contorni scuri
+function cartoon(g, n) {
+  const img = g.getImageData(0, 0, n, n);
+  const d = img.data;
+  const lum = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) lum[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+  // lisciatura: tre passate di sfocatura che rispetta i bordi (media dei vicini con colore simile)
+  let src = new Uint8ClampedArray(d);
+  for (let pass = 0; pass < 3; pass++) {
+    const out = new Uint8ClampedArray(src);
+    for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
+      const i = (y * n + x) * 4;
+      let r = 0, gg = 0, b = 0, w = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const j = ((y + dy) * n + x + dx) * 4;
+        const diff = Math.abs(src[j] - src[i]) + Math.abs(src[j + 1] - src[i + 1]) + Math.abs(src[j + 2] - src[i + 2]);
+        const k = diff < 60 ? 1 : 0.15;
+        r += src[j] * k; gg += src[j + 1] * k; b += src[j + 2] * k; w += k;
+      }
+      out[i] = r / w; out[i + 1] = gg / w; out[i + 2] = b / w;
+    }
+    src = out;
+  }
+  // tinte piatte (poche sfumature), più sature e un po' più calde
+  const q = (v) => Math.round(v / 36) * 36;
+  for (let i = 0; i < n * n; i++) {
+    let r = src[i * 4], gg = src[i * 4 + 1], b = src[i * 4 + 2];
+    const m = (r + gg + b) / 3;
+    r = m + (r - m) * 1.35 + 10; gg = m + (gg - m) * 1.35 + 3; b = m + (b - m) * 1.35 - 8;
+    d[i * 4] = q(r); d[i * 4 + 1] = q(gg); d[i * 4 + 2] = q(b);
+  }
+  // contorni scuri dove cambia la luminosità
+  for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
+    const L = (dx, dy) => lum[(y + dy) * n + x + dx];
+    const gx = L(1, -1) + 2 * L(1, 0) + L(1, 1) - L(-1, -1) - 2 * L(-1, 0) - L(-1, 1);
+    const gy = L(-1, 1) + 2 * L(0, 1) + L(1, 1) - L(-1, -1) - 2 * L(0, -1) - L(1, -1);
+    const e = Math.hypot(gx, gy);
+    if (e > 90) {
+      const i = (y * n + x) * 4;
+      const k = Math.min(1, (e - 90) / 120);
+      d[i] = d[i] * (1 - k) + 45 * k; d[i + 1] = d[i + 1] * (1 - k) + 30 * k; d[i + 2] = d[i + 2] * (1 - k) + 22 * k;
+    }
+  }
+  g.putImageData(img, 0, 0);
+}
+
 function mandaSelfie() {
   // la TV non tiene le foto: gliela rimando quando mi collego
   if (selfieInviato || slot < 0) return;
@@ -415,10 +462,31 @@ function disegnaMappina(d) {
       g.lineWidth = 4; g.strokeStyle = '#c0261a'; g.beginPath(); g.arc(px, py, 24, 0, 7); g.stroke();
       g.fillStyle = '#c0261a'; g.fillRect(px - 30, py + 26, 60, 18); g.fillStyle = '#fff'; g.fillText('DA QUI', px, py + 40);
     }
+    // le aree intere illuminate (non cerchi), e le frecce rosse dall'unità
+    for (const p of punti) {
+      const poly = A[p.a].poly || [];
+      if (poly.length > 2) {
+        g.beginPath();
+        poly.forEach((q, i) => { const [qx, qy] = verso(q[0], q[1]); if (i) g.lineTo(qx, qy); else g.moveTo(qx, qy); });
+        g.closePath();
+        g.fillStyle = 'rgba(249,211,58,.32)'; g.fill();
+        g.lineWidth = 3; g.strokeStyle = '#f9d33a'; g.stroke();
+      }
+    }
+    if (centro && d.tipo === 'dest') {
+      const [x0p, y0p] = verso(A[centro].x, A[centro].y);
+      for (const p of punti) {
+        const [x1, y1] = verso(A[p.a].x, A[p.a].y);
+        const dx = x1 - x0p, dy = y1 - y0p, l = Math.hypot(dx, dy);
+        if (l < 30) continue;
+        const ux = dx / l, uy = dy / l;
+        const ax = x0p + ux * 22, ay = y0p + uy * 22, bx = x1 - ux * 18, by = y1 - uy * 18;
+        g.strokeStyle = '#c0261a'; g.lineWidth = 5; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx - ux * 10, by - uy * 10); g.stroke();
+        g.fillStyle = '#c0261a'; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx - ux * 16 - uy * 9, by - uy * 16 + ux * 9); g.lineTo(bx - ux * 16 + uy * 9, by - uy * 16 - ux * 9); g.fill();
+      }
+    }
     for (const p of punti) {
       const [px, py] = verso(A[p.a].x, A[p.a].y);
-      g.lineWidth = 4; g.strokeStyle = '#f9d33a'; g.fillStyle = 'rgba(249,211,58,.35)';
-      g.beginPath(); g.arc(px, py, 20, 0, 7); g.fill(); g.stroke();
       const nome = A[p.a].n.length > 20 ? A[p.a].n.slice(0, 19) + '.' : A[p.a].n;
       const tw = g.measureText(nome).width + 10;
       const lx = Math.max(tw / 2 + 2, Math.min(w - tw / 2 - 2, px));
@@ -435,10 +503,22 @@ function disegnaMappina(d) {
     const r = cv.getBoundingClientRect();
     const mx = e.clientX - r.left; const my = e.clientY - r.top;
     let meglio = null; let dist = 44;
+    // prima: il tocco dentro un'area illuminata
+    const mxm = x0 + mx / sc, mym = y0 + my / sc;
+    for (const p of punti) {
+      const poly = A[p.a].poly || [];
+      let dentro = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, yi] = poly[i], [xj, yj] = poly[j];
+        if ((yi > mym) !== (yj > mym) && mxm < (xj - xi) * (mym - yi) / (yj - yi) + xi) dentro = !dentro;
+      }
+      if (dentro && (!meglio || A[p.a].poly.length < A[meglio.a].poly.length)) meglio = p;
+    }
+    if (meglio) dist = -1;
     for (const p of punti) {
       const [px, py] = verso(A[p.a].x, A[p.a].y);
       const dd = Math.hypot(px - mx, py - my);
-      if (dd < dist) { dist = dd; meglio = p; }
+      if (dist >= 0 && dd < dist) { dist = dd; meglio = p; }
     }
     if (!meglio) return;
     const o = d.opz[meglio.i];
