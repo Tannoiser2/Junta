@@ -52,6 +52,9 @@ var in_volo := {}            # "g:ufficio" -> secondi: la carta sta ancora volan
 var rett_uff := {}           # ufficio -> riquadro della carta nella fila in basso (fase 2)
 var mano_su := -1            # carta della mano sollevata dal mouse
 var diario_aperto := false
+var ultima_area := ""         # dove si combatte (lì rotolano i dadi in 3D)
+var t_bilancio := -10.0       # per far partire le banconote del Bilancio una dopo l'altra
+var conta_bilancio := 0
 
 var radice: Control
 var effetti: Effetti
@@ -491,31 +494,40 @@ func _nuovo_motore() -> void:
 		sporco = true
 		versione += 1
 		_controlla_tutor()
+		if motore.fase != 6:
+			effetti.chiudi_luoghi()
 		_sfilata())
 	motore.dadi.connect(func(v, chi, cosa):
 		ultimi_dadi = v
 		dadi_chi = chi
 		dadi_cosa = cosa
 		rete.suono("tocca")
+		if tre_d and m3d != null:
+			m3d.lancia_dadi(v, ultima_area if motore.fase_golpe >= 0 else "")
 		sporco = true)
 	motore.colpo.connect(func(a, ids):
 		m2d.lampo(a)
 		m3d.lampo(a))
 	motore.bombarda.connect(func(a, arma):
+		ultima_area = a
 		m2d.bombarda_effetto(a, arma)
 		m3d.bombarda_effetto(a, arma)
 		rete.suono("aereo" if arma == "aereo" else "cannone"))
-	motore.battaglia_inizio.connect(func(_a): rete.suono("spari"))
+	motore.battaglia_inizio.connect(func(a):
+		ultima_area = a
+		rete.suono("spari"))
 	motore.incarico.connect(func(g, u):
 		# la carta parte dalla fila degli incarichi in basso e arriva nel pannello del giocatore
 		var da: Vector2 = rett_uff[u].get_center() if rett_uff.has(u) else _punto(motore.presidente)
 		effetti.vola_carta("ruoli/" + u, da, _punto(g))
 		in_volo["%d:%s" % [g, u]] = 1.9
 		rete.suono("volo"))
-	motore.attentato.connect(func(g, v, c, l, lv, esito):
+	motore.attentato.connect(func(g, v, c, l, lv, esito, testo):
 		effetti.zona = rett_mappa
 		effetti.attentato({"luogo": l, "vittima": ritratto(v), "vnome": motore.nome(v), "presente": l == lv,
-			"sicario": "personaggi/" + ("ministro" if c == "squadra" else c), "snome": motore.nome(g), "esito": esito})
+			"mandante": ritratto(g), "snome": motore.nome(g), "esito": esito, "testo": testo,
+			"sicario": "pedine/polizia" if c == "squadra" else "personaggi/" + c,
+			"snome_sicario": "Squadra della Morte" if c == "squadra" else str(Dati.CARTE[c]["n"])})
 		rete.suono("spari" if esito in ["ucciso", "rivolta"] else "tocca"))
 	motore.rivela_luoghi.connect(func():
 		var righe := []
@@ -529,6 +541,7 @@ func _nuovo_motore() -> void:
 			righe.append([l, gente, nomi])
 		effetti.zona = rett_mappa
 		effetti.mostra_luoghi(righe))
+	motore.fine_attentati.connect(func(): effetti.chiudi_luoghi())
 	motore.soldi_mossi.connect(_soldi_mossi)
 	motore.dichiarazione.connect(func(g, pt):
 		effetti.dichiara(g, pt)
@@ -553,21 +566,45 @@ func _punto_svizzera(g: int) -> Vector2:
 		return r.position + Vector2(r.size.x * 0.75, 86)
 	return _punto(-1)
 
+## dove si posano le banconote che restano su un personaggio (a destra nel suo pannello)
+func _punto_soldi(g: int) -> Vector2:
+	if rett_g.has(g):
+		var r: Rect2 = rett_g[g]
+		return r.position + Vector2(r.size.x - 190, r.size.y * 0.62)
+	return _punto(g)
+
 func _soldi_mossi(da: int, a: int, banconote: Array) -> void:
 	if banconote.is_empty():
 		return
 	var p0: Vector2
 	var p1: Vector2
+	var rit := 0.0
+	var resta := false
+	var et := ""
 	if da == -2:
 		p0 = _punto_svizzera(a)
 		p1 = _punto(a)
 	elif a == -2:
 		p0 = _punto(da)
 		p1 = _punto_svizzera(da)
+	elif a >= 0 and da >= 0:
+		# tra personaggi: le banconote restano sopra chi le riceve, così si vede quante sono
+		p0 = _punto(da)
+		p1 = _punto_soldi(a)
+		resta = true
+		if motore.fase == 4 and da == motore.presidente:
+			# il Bilancio è pubblico: si vede anche quanto riceve ognuno, uno dopo l'altro
+			var ora := Time.get_ticks_msec() / 1000.0
+			if ora - t_bilancio > 3.0:
+				conta_bilancio = 0
+			t_bilancio = ora
+			rit = conta_bilancio * 0.9
+			conta_bilancio += 1
+			et = "+%d mil." % Dati.somma(banconote)
 	else:
 		p0 = _punto(da)
 		p1 = _punto(a) if a >= 0 else Vector2(rett_mappa.get_center().x, rett_mappa.position.y + 20)
-	effetti.vola_soldi(banconote.size(), p0, p1)
+	effetti.vola_soldi(banconote.size(), p0, p1, rit, et, resta)
 	rete.suono("soldi")
 
 ## alla fine del Golpe i personaggi si mettono in fila e si dichiarano, uno dopo l'altro
@@ -639,6 +676,15 @@ func _prova_effetti() -> void:
 	motore.soldi_mossi.emit(1, 4, [1, 2, 3, 1, 2])
 	if par.has("prova_scene"):
 		await get_tree().create_timer(2.5).timeout
+		motore.fase = 4
+		motore.G[1]["soldi"] = [1, 2, 3, 3, 2, 1, 1]
+		motore.soldi_mossi.emit(1, 2, [3, 2])
+		motore.soldi_mossi.emit(1, 3, [1])
+		motore.soldi_mossi.emit(1, 0, [2, 1, 1])
+		ultima_area = "PAR"
+		motore.dadi.emit([6, 2, 4, 1, 6, 3], 2, "Ondata 1")
+		await get_tree().create_timer(5.0).timeout
+		motore.fase = 6
 		motore.uffici["generale2"] = 2
 		motore.G[0]["luogo"] = "amante"
 		motore.G[2]["luogo"] = "amante"
@@ -646,10 +692,12 @@ func _prova_effetti() -> void:
 		motore.G[4]["luogo"] = "qg"
 		motore.G[1]["luogo"] = "nightclub"
 		motore.rivela_luoghi.emit()
+		await get_tree().create_timer(3.5).timeout
+		motore.attentato.emit(4, 2, "ass_straniero", "amante", "amante", "ucciso", "Doña Carmela viene assassinata (Amante)")
 		await get_tree().create_timer(5.0).timeout
-		motore.attentato.emit(4, 2, "ass_straniero", "amante", "amante", "ucciso")
+		motore.attentato.emit(0, 3, "ass_scassinatore", "casa", "qg", "svaligiata", "la casa è vuota: il ladro porta via 2 milioni")
 		await get_tree().create_timer(5.0).timeout
-		motore.attentato.emit(1, 3, "squadra", "banca", "casa", "mancato")
+		motore.fine_attentati.emit()
 
 ## prova: si salta subito a un Golpe (per controllare effetti e animazioni)
 func _prova_golpe() -> void:
@@ -770,7 +818,7 @@ func _tavolo(W: float, H: float) -> void:
 		return
 	var P := motore.pubblico()
 	var top := 66.0
-	var col := clampf(W * 0.25, 300.0, 480.0)
+	var col := clampf(W * 0.29, 330.0, 560.0)
 	var basso := 104.0
 	var d := domanda_attiva()
 	# mappa a destra, sotto la barra delle fasi e sopra la striscia dei pulsanti
@@ -861,7 +909,8 @@ func _barra(P: Dictionary, W: float, h: float) -> void:
 		schermo = "menu"
 		ridisegna())
 
-## un personaggio: il ritratto scontornato a sinistra, nome e stato, soldi, incarichi e influenze in miniatura
+## un personaggio: in alto il nome e la famiglia; sotto il ritratto scontornato (appoggiato al fondo del box),
+## gli incarichi e le influenze grandi, e a destra lo stato e i soldi
 func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -> void:
 	var x_: Dictionary = P["g"][g]
 	rett_g[g] = Rect2(x, y, w, h)
@@ -871,66 +920,72 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	var pres := int(P["pres"]) == g
 	_riq(radice, x, y, w, h, fondo, BANANA if pres else c, 4 if pres else 3, 10)
 	_riq(radice, x, y, 9, h, c, c, 0, 4)
-	# ritratto
-	var pw := minf(h * 0.82, w * 0.27)
-	var rit := ritratto(g)
 	var grigio := Color(0.45, 0.45, 0.45) if morto else Color.WHITE
+	# riga del nome: nome e, di seguito, la famiglia
+	var pxn := 22 if h > 120 else 19
+	var nome: String = x_["n"]
+	var nw := minf(font_t.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, pxn).x + 4, w - 40)
+	_et(radice, nome, pxn, INCH, x + 16, y + 3, nw, font_t)
+	var fam: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "")
+	_et(radice, fam, pxn - 3, LEGNO2, x + 22 + nw, y + 7, w - nw - 30, font_m)
+	var top := y + pxn * 1.45 + 4
+	var hh := y + h - top - 4
+	# ritratto, appoggiato al fondo del box (le figure sono tagliate dalla balaustra della carta)
+	var rit := ritratto(g)
+	var pw := minf(hh * 0.8, w * 0.25)
 	if rit.begins_with("famiglie/"):
-		var e := minf(pw, h - 12)
-		_fig(radice, rit, x + 12 + (pw - e) / 2.0, y + (h - e) / 2.0, e, e, grigio)
+		var e := minf(pw, hh)
+		_fig(radice, rit, x + 12 + (pw - e) / 2.0, top + (hh - e) / 2.0, e, e, grigio)
 	else:
-		var f := _fig(radice, rit, x + 11, y + 4, pw, h - 6, grigio)
-		f.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		# lo stemma di famiglia, piccolo, nell'angolo del ritratto
-		var e2 := minf(34.0, h * 0.28)
-		_fig(radice, "famiglie/" + x_["f"], x + 12, y + h - e2 - 4, e2, e2, grigio)
-	var tx := x + pw + 18
-	var tw := w - (tx - x) - 8
-	var spazio_luogo := 50.0 if str(x_["l"]) != "" else 0.0
-	_et(radice, x_["n"], 21 if h > 110 else 18, INCH, tx, y + 4, tw - spazio_luogo, font_t)
-	var stato := []
+		_ritratto_basso(rit, x + 11, top, pw, y + h - 3 - top, grigio)
+		var e2 := minf(32.0, hh * 0.28)
+		_fig(radice, "famiglie/" + x_["f"], x + 12, y + h - e2 - 5, e2, e2, grigio)
+	# a destra: stato e soldi, uno sotto l'altro
+	var sw := 108.0
+	var sx := x + w - sw - 6
+	var righe := []
 	if pres:
-		stato.append("PRESIDENTE")
+		righe.append(["PRESIDENTE", ROSSO])
 	if morto:
-		stato.append("MORTO")
+		righe.append(["MORTO", ROSSO])
 	if x_["e"] != "":
-		stato.append("ESILIO")
+		righe.append(["IN ESILIO", ROSSO])
 	if x_["r"]:
-		stato.append("RIBELLE")
-	var tipo := ""
+		righe.append(["RIBELLE", ROSSO])
+	righe.append(["tasca: %d banc." % int(x_["sb"]), INCH])
+	righe.append(["Svizzera: %d banc." % int(x_["cb"]), VERDE])
+	righe.append(["%d carte in mano" % int(x_["mano"]), LEGNO2])
 	if g < gioc_posti.size():
-		tipo = {"schermo": "schermo", "tel": "telefono", "ia": "finto"}.get(gioc_posti[g]["tipo"], "")
-	var sub: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "") + " - " + tipo
-	var riga2 := (" ".join(stato) + "  ") if not stato.is_empty() else (sub + "  ")
-	_et(radice, riga2 + "tasca %d - Svizzera %d" % [int(x_["sb"]), int(x_["cb"])], 15, ROSSO if not stato.is_empty() else LEGNO2, tx, y + 30, tw - spazio_luogo, font_m)
-	# incarichi e influenze in miniatura (quelli ancora in volo non ci sono ancora)
-	var yy := y + 54
-	var ch := minf(h - (yy - y) - 6, 150.0)
-	if ch > 26:
-		var cw := ch * 0.65
-		var xx := tx
-		var uff: Array = x_["u"].duplicate()
-		if pres:
-			uff.push_front("presidente")
-		if pres and P.get("cug", "") != "" and not uff.has(P["cug"]):
-			uff.append(P["cug"])
-		for u in uff:
-			if in_volo.has("%d:%s" % [g, u]):
-				continue
-			if xx + cw > x + w - 4:
-				break
-			_fig(radice, "ruoli/" + u + ("_ribelle" if x_["r"] and u != "presidente" else ""), xx, yy, cw, ch)
-			xx += cw + 3
-		for cid in x_["infl"]:
-			if xx + cw > x + w - 4:
-				break
-			_fig(radice, "carte/" + cid, xx, yy, cw, ch)
-			xx += cw + 3
-		if int(x_["mano"]) > 0 and xx + 70 < x + w:
-			_et(radice, "%d carte\nin mano" % int(x_["mano"]), 14, LEGNO2, xx + 4, yy + ch - 40, 80, font_m, false, true, 40)
-	# località rivelata
-	if str(x_["l"]) != "":
-		_fig(radice, "luoghi/" + str(x_["l"]), x + w - 46, y + 5, 40, 58)
+		righe.append([{"schermo": "da questo schermo", "tel": "dal telefono", "ia": "giocatore finto"}.get(gioc_posti[g]["tipo"], ""), LEGNO2])
+	var ry := top
+	for r in righe:
+		if ry + 18 > y + h:
+			break
+		_et(radice, r[0], 15, r[1], sx, ry, sw, font_m)
+		ry += 19
+	# incarichi e influenze, grandi; se non ci stanno si sovrappongono un po'
+	var cx := x + pw + 18
+	var aw := sx - cx - 6
+	var ch := minf(hh, 190.0)
+	var cw := ch * 0.65
+	var carte := []
+	var uff: Array = x_["u"].duplicate()
+	if pres:
+		uff.push_front("presidente")
+	if pres and P.get("cug", "") != "" and not uff.has(P["cug"]):
+		uff.append(P["cug"])
+	for u in uff:
+		if not in_volo.has("%d:%s" % [g, u]):
+			carte.append("ruoli/" + u + ("_ribelle" if x_["r"] and u != "presidente" else ""))
+	for cid in x_["infl"]:
+		carte.append("carte/" + cid)
+	if not carte.is_empty():
+		if cw > aw:
+			cw = aw
+			ch = cw / 0.65
+		var passo := minf(cw + 4, (aw - cw) / maxf(1, carte.size() - 1))
+		for i in carte.size():
+			_fig(radice, carte[i], cx + i * passo, top + (hh - ch) / 2.0, cw, ch)
 	# fumetto: sulla mappa, accanto al personaggio
 	if fumetti.has(g):
 		var fw := minf(rett_mappa.size.x * 0.4, 340.0)
@@ -939,7 +994,17 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 		_et(radice, "«" + str(fumetti[g][0]) + "»", 17, INCH, x + w + 16, fy + 4, fw - 12, font_h, false, true, 56)
 	# chi deve ancora rispondere
 	if not motore.domande_di(g).is_empty():
-		_riq(radice, x + w - 20, y + h - 20, 14, 14, BANANA, INCH, 1, 7)
+		_riq(radice, x + w - 20, y + 8, 14, 14, BANANA, INCH, 1, 7)
+
+## una figura scontornata alta quanto il riquadro e appoggiata al suo fondo
+func _ritratto_basso(nome: String, x: float, y: float, w: float, h: float, mod: Color) -> void:
+	var t := img(nome)
+	if t == null:
+		return
+	var s := minf(w / t.get_width(), h / t.get_height())
+	var fw := t.get_width() * s
+	var fh := t.get_height() * s
+	_fig(radice, nome, x + (w - fw) / 2.0, y + h - fh, fw, fh, mod)
 
 ## fase 2: le carte degli incarichi in fila in fondo alla mappa; quando il Presidente ne assegna una, vola via
 func _fila_uffici(P: Dictionary) -> void:

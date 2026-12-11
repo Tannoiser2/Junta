@@ -34,6 +34,8 @@ var lampi: Array = []
 var bandiere := {}      # "area|parte" -> nodo
 var tex_bandiera := {}
 var scene: Array = []   # aerei e cannonate in corso
+var dadi: Array = []    # dadi che rotolano sul tavolo: {n, da, a, q0, q1, asse, t, dur}
+var tex_facce := {}
 var mat_shader: Shader
 
 const SHADER_BANDIERA := """
@@ -552,6 +554,7 @@ func lampo(a: String, colore := Color(1, 0.4, 0.1)) -> void:
 func _process(d: float) -> void:
 	t += d
 	_scene(d)
+	_rotola(d)
 	for k in pile:
 		var x: Dictionary = pile[k]
 		var nn: Node3D = x["n"]
@@ -661,3 +664,121 @@ func _gui_input(e: InputEvent) -> void:
 		_camera()
 	elif e is InputEventPanGesture:
 		_sposta(-e.delta * 12.0)
+
+# ------------------------------------------------------------------ dadi che rotolano sul tavolo
+const LATO_DADO := 0.3
+const FACCE := {1: Vector3.UP, 6: Vector3.DOWN, 2: Vector3.RIGHT, 5: Vector3.LEFT, 3: Vector3.BACK, 4: Vector3.FORWARD}
+
+func _faccia(v: int) -> Texture2D:
+	if tex_facce.has(v):
+		return tex_facce[v]
+	var n := 96
+	var im := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	im.fill(Color(0.96, 0.93, 0.86))
+	var pos := {1: [[0.5, 0.5]], 2: [[0.27, 0.27], [0.73, 0.73]], 3: [[0.25, 0.25], [0.5, 0.5], [0.75, 0.75]],
+		4: [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]], 5: [[0.25, 0.25], [0.75, 0.25], [0.5, 0.5], [0.25, 0.75], [0.75, 0.75]],
+		6: [[0.27, 0.22], [0.73, 0.22], [0.27, 0.5], [0.73, 0.5], [0.27, 0.78], [0.73, 0.78]]}
+	var col := Color(0.75, 0.1, 0.08) if v == 6 else Color(0.12, 0.09, 0.07)
+	var r := n * 0.085
+	for pp in pos[v]:
+		var c := Vector2(pp[0] * n, pp[1] * n)
+		for yy in range(int(c.y - r - 1), int(c.y + r + 2)):
+			for xx in range(int(c.x - r - 1), int(c.x + r + 2)):
+				var dd := Vector2(xx + 0.5, yy + 0.5).distance_to(c)
+				if dd < r + 0.7:
+					var a := clampf(r + 0.7 - dd, 0.0, 1.0)
+					im.set_pixel(xx, yy, im.get_pixel(xx, yy).lerp(col, a))
+	# bordino scuro per staccare le facce
+	for i in n:
+		for b in 2:
+			for q in [Vector2i(i, b), Vector2i(i, n - 1 - b), Vector2i(b, i), Vector2i(n - 1 - b, i)]:
+				im.set_pixelv(q, Color(0.8, 0.76, 0.68))
+	tex_facce[v] = ImageTexture.create_from_image(im)
+	return tex_facce[v]
+
+func _dado() -> Node3D:
+	var n := Node3D.new()
+	var corpo := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = Vector3.ONE * LATO_DADO * 0.99
+	corpo.mesh = b
+	corpo.material_override = _mat_colore(Color(0.9, 0.87, 0.8))
+	n.add_child(corpo)
+	for v in FACCE:
+		var f := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE * LATO_DADO
+		f.mesh = q
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = _faccia(v)
+		m.roughness = 0.6
+		f.material_override = m
+		var nor: Vector3 = FACCE[v]
+		f.position = nor * (LATO_DADO / 2.0 + 0.002)
+		# il quadrato guarda verso +Z: lo giro verso la sua faccia
+		match v:
+			1: f.rotation = Vector3(-PI / 2.0, 0, 0)
+			6: f.rotation = Vector3(PI / 2.0, 0, 0)
+			2: f.rotation = Vector3(0, PI / 2.0, 0)
+			5: f.rotation = Vector3(0, -PI / 2.0, 0)
+			4: f.rotation = Vector3(0, PI, 0)
+		n.add_child(f)
+	return n
+
+## l'orientamento finale con il valore v rivolto verso l'alto
+func _su(v: int) -> Quaternion:
+	match v:
+		6: return Quaternion(Vector3.RIGHT, PI)
+		2: return Quaternion(Vector3.BACK, PI / 2.0)
+		5: return Quaternion(Vector3.BACK, -PI / 2.0)
+		3: return Quaternion(Vector3.RIGHT, -PI / 2.0)
+		4: return Quaternion(Vector3.RIGHT, PI / 2.0)
+	return Quaternion.IDENTITY
+
+## i dadi di un combattimento rotolano sul tavolo vicino all'area dove si combatte e restano lì un po' per leggere l'esito
+func lancia_dadi(valori: Array, area: String) -> void:
+	for x in dadi:
+		x["n"].queue_free()
+	dadi = []
+	if radice == null:
+		return
+	var c := Vector3(0, 0, ALTO * 0.3)
+	if Dati.AREE.has(area):
+		var pa: Array = Dati.AREE[area]["p"]
+		c = px3(Vector2(pa[0], pa[1])) + Vector3(0, 0, 0.55)
+	var nn := mini(valori.size(), 12)
+	var per_riga := mini(nn, 6)
+	var dir := Vector3(randf_range(-1, 1), 0, randf_range(0.4, 1)).normalized()
+	for i in nn:
+		var col := i % per_riga
+		var riga := i / per_riga
+		var a := c + Vector3((col - (per_riga - 1) / 2.0) * LATO_DADO * 1.5, LATO_DADO / 2.0 + 0.01, riga * LATO_DADO * 1.5) + Vector3(randf_range(-0.04, 0.04), 0, randf_range(-0.04, 0.04))
+		var n := _dado()
+		radice.add_child(n)
+		var q1 := Quaternion(Vector3.UP, randf_range(-0.5, 0.5)) * _su(int(valori[i]))
+		var asse := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.3), randf_range(-1, 1)).normalized()
+		var x := {"n": n, "da": a + dir * 2.2 + Vector3(0, 1.1, 0), "a": a, "q1": q1, "asse": asse, "t": -i * 0.06, "dur": 1.6, "giri": randf_range(4.0, 6.0) * PI}
+		dadi.append(x)
+		_posa_dado(x)
+
+func _posa_dado(x: Dictionary) -> void:
+	var k := clampf(x["t"] / x["dur"], 0.0, 1.0)
+	var e := 1.0 - pow(1.0 - k, 3.0)
+	var p: Vector3 = x["da"].lerp(x["a"], e)
+	# rimbalzi sempre più bassi
+	p.y = x["a"].y + 1.1 * pow(1.0 - k, 2.0) * absf(cos(k * 3.0 * PI))
+	x["n"].position = p
+	var resto: float = x["giri"] * pow(1.0 - k, 2.0)
+	x["n"].quaternion = Quaternion(x["asse"], resto) * x["q1"]
+
+func _rotola(d: float) -> void:
+	if dadi.is_empty():
+		return
+	for x in dadi:
+		x["t"] += d
+		_posa_dado(x)
+	# restano sul tavolo qualche secondo, poi spariscono
+	if dadi[0]["t"] > 9.0:
+		for x in dadi:
+			x["n"].queue_free()
+		dadi = []

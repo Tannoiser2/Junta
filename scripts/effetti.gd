@@ -11,7 +11,8 @@ var sfilata_t := 0.0
 var sfilata_chiudi := -1.0
 var zona := Rect2()         # dove sta la mappa (per la sfilata)
 var scena := {}             # tentativo di assassinio in corso: {luogo, vittima, vnome, sicario, snome, esito, t}
-var luoghi_scena := {}      # locazioni scoperte: {t, righe: [[luogo, [ritratti...], [nomi...]]]}
+var luoghi_scena := {}      # locazioni scoperte: {t, chiudi, righe: [[luogo, [ritratti...], [nomi...]]]}; restano sopra per tutta la fase 6
+var mucchi: Array = []      # banconote arrivate e rimaste sul personaggio: {p, n, et, t, dur}
 var font_h: Font
 var font_t: Font
 var font_m: Font
@@ -34,11 +35,15 @@ func vola_carta(nome: String, da: Vector2, a: Vector2, rit := 0.0) -> void:
 	voli.append({"tex": img(nome), "da": da, "a": a, "t": 0.0, "dur": 1.8, "rit": rit, "dim": Vector2(150, 232), "giri": 1.0, "arco": 160.0})
 
 ## banconote coperte che passano di mano, una dopo l'altra
-func vola_soldi(quante: int, da: Vector2, a: Vector2) -> void:
-	for i in mini(quante, 14):
+func vola_soldi(quante: int, da: Vector2, a: Vector2, rit0 := 0.0, etichetta := "", resta := false) -> void:
+	var n := mini(quante, 14)
+	for i in n:
 		var spost := Vector2(randf_range(-20, 20), randf_range(-14, 14))
-		voli.append({"tex": null, "da": da + spost, "a": a + spost * 0.5, "t": 0.0, "dur": 1.3, "rit": i * 0.14, "dim": Vector2(96, 48),
+		voli.append({"tex": null, "da": da + spost, "a": a + spost * 0.5, "t": 0.0, "dur": 1.3, "rit": rit0 + i * 0.14, "dim": Vector2(96, 48),
 			"giri": randf_range(-0.15, 0.15), "arco": 90.0 + randf_range(-30, 30), "banconota": true})
+	if resta:
+		# le banconote restano sul personaggio, con quanto ha ricevuto
+		mucchi.append({"p": a, "n": quante, "et": etichetta, "t": -(rit0 + (n - 1) * 0.14 + 1.3), "dur": 9.0})
 
 ## il tentativo di assassinio messo in scena: la carta del luogo, la vittima (se c'è) a sinistra, il sicario che entra
 func attentato(d: Dictionary) -> void:
@@ -47,10 +52,15 @@ func attentato(d: Dictionary) -> void:
 
 ## si scoprono le locazioni: le carte in fila, ciascuna con i personaggi che ci sono
 func mostra_luoghi(righe: Array) -> void:
-	luoghi_scena = {"t": 0.0, "righe": righe}
+	luoghi_scena = {"t": 0.0, "righe": righe, "chiudi": -1.0}
+
+func chiudi_luoghi() -> void:
+	if not luoghi_scena.is_empty() and luoghi_scena["chiudi"] < 0:
+		luoghi_scena["chiudi"] = 0.6
 
 func occupato() -> bool:
-	return not voli.is_empty() or not scena.is_empty() or not luoghi_scena.is_empty()
+	# le locazioni bloccano solo all'inizio (il tempo di guardarle), poi restano sopra mentre si risolvono i tentativi
+	return not voli.is_empty() or not scena.is_empty() or (not luoghi_scena.is_empty() and luoghi_scena["t"] < 3.0)
 
 func apri_sfilata(gente: Array) -> void:
 	sfilata = gente
@@ -86,9 +96,16 @@ func _process(d: float) -> void:
 			scena = {}
 	if not luoghi_scena.is_empty():
 		luoghi_scena["t"] += d
-		if luoghi_scena["t"] > 4.6:
+		if luoghi_scena["chiudi"] >= 0:
+			luoghi_scena["chiudi"] -= d
+			if luoghi_scena["chiudi"] < 0:
+				luoghi_scena = {}
+		elif luoghi_scena["t"] > 90.0:
 			luoghi_scena = {}
-	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty():
+	for m in mucchi:
+		m["t"] += d
+	mucchi = mucchi.filter(func(m): return m["t"] < m["dur"])
+	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty() or not mucchi.is_empty():
 		queue_redraw()
 	elif get_meta("sporco", true):
 		set_meta("sporco", false)
@@ -98,10 +115,10 @@ func _draw() -> void:
 	set_meta("sporco", true)
 	if sfilata_attiva:
 		_disegna_sfilata()
-	if not luoghi_scena.is_empty():
-		_disegna_luoghi()
-	if not scena.is_empty():
-		_disegna_attentato()
+	if not luoghi_scena.is_empty() or not scena.is_empty():
+		_disegna_fase6()
+	for m in mucchi:
+		_mucchio(m)
 	for v in voli:
 		var k: float = (v["t"] - v["rit"]) / v["dur"]
 		if k < 0.0:
@@ -121,14 +138,14 @@ func _draw() -> void:
 			draw_texture_rect(v["tex"], Rect2(-dim / 2.0, dim), false)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-func _banconota(dim: Vector2) -> void:
+func _banconota(dim: Vector2, a := 1.0) -> void:
 	# il retro di una banconota: verde, cornice e scritta (il valore resta segreto)
 	var r := Rect2(-dim / 2.0, dim)
-	draw_rect(r, Color(0.36, 0.52, 0.32))
-	draw_rect(r.grow(-4), Color(0.85, 0.82, 0.62), false, 2.0)
-	draw_rect(r.grow(-9), Color(0.25, 0.38, 0.22), false, 1.0)
-	draw_circle(Vector2.ZERO, dim.y * 0.28, Color(0.85, 0.82, 0.62, 0.8))
-	draw_string(font_m, Vector2(-dim.x / 2.0 + 8, dim.y / 2.0 - 7), "PESOS", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.92, 0.75))
+	draw_rect(r, Color(0.36, 0.52, 0.32, a))
+	draw_rect(r.grow(-4), Color(0.85, 0.82, 0.62, a), false, 2.0)
+	draw_rect(r.grow(-9), Color(0.25, 0.38, 0.22, a), false, 1.0)
+	draw_circle(Vector2.ZERO, dim.y * 0.28, Color(0.85, 0.82, 0.62, 0.8 * a))
+	draw_string(font_m, Vector2(-dim.x / 2.0 + 8, dim.y / 2.0 - 7), "PESOS", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.92, 0.75, a))
 
 func _disegna_sfilata() -> void:
 	var z := zona
@@ -201,79 +218,140 @@ func _figura(tx: Texture2D, r: Rect2, col := Color.WHITE, specchio := false) -> 
 	else:
 		draw_texture_rect(tx, Rect2(p, dim), false, col)
 
+
+func _mucchio(m: Dictionary) -> void:
+	if m["t"] < 0:
+		return
+	var a := clampf((m["dur"] - m["t"]) * 1.5, 0.0, 1.0)
+	var p: Vector2 = m["p"]
+	var n := mini(int(m["n"]), 10)
+	for i in n:
+		draw_set_transform(p + Vector2(i * 7 - n * 3.5, -i * 4), -0.12 + i * 0.03, Vector2.ONE)
+		_banconota(Vector2(84, 42), a)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if str(m["et"]) != "":
+		var tw := font_t.get_string_size(m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+		var r := Rect2(p.x - tw / 2.0 - 10, p.y - n * 4 - 62, tw + 20, 36)
+		draw_rect(r, Color(0.14, 0.3, 0.14, 0.92 * a))
+		draw_rect(r, Color(0.98, 0.83, 0.2, a), false, 2.0)
+		draw_string(font_t, Vector2(r.position.x + 10, r.position.y + 28), m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.98, 0.83, 0.2, a))
+
+## la fase 6 in un colpo d'occhio: sopra le locazioni con chi c'è davvero, sotto un tentativo alla volta
+func _disegna_fase6() -> void:
+	var z := zona
+	var a := 1.0
+	if not luoghi_scena.is_empty():
+		a = clampf(luoghi_scena["t"] * 3.0, 0.0, 1.0)
+		if luoghi_scena["chiudi"] >= 0:
+			a = clampf(luoghi_scena["chiudi"] / 0.6, 0.0, 1.0)
+	draw_rect(z, Color(0.05, 0.03, 0.02, 0.86 * a))
+	var alto := z.size.y * 0.42
+	if not luoghi_scena.is_empty():
+		_disegna_luoghi(Rect2(z.position, Vector2(z.size.x, alto)), a)
+		draw_line(Vector2(z.position.x + 40, z.position.y + alto + 6), Vector2(z.end.x - 40, z.position.y + alto + 6), Color(0.98, 0.83, 0.2, 0.5 * a), 2.0)
+	if not scena.is_empty():
+		var r := Rect2(z.position.x, z.position.y + alto + 12, z.size.x, z.size.y - alto - 12)
+		if luoghi_scena.is_empty():
+			r = z
+		_disegna_attentato(r)
+
 const ESITI := {
-	"ucciso": ["ASSASSINATO!", Color(0.85, 0.1, 0.08)],
-	"mancato": ["MANCATO!", Color(0.25, 0.25, 0.25)],
-	"sbagliato": ["COLPO SBAGLIATO", Color(0.3, 0.3, 0.3)],
+	"ucciso": ["UCCISO!", Color(0.85, 0.1, 0.08)],
+	"mancato": ["MANCATO!", Color(0.35, 0.35, 0.35)],
+	"sbagliato": ["COLPO SBAGLIATO", Color(0.35, 0.35, 0.35)],
 	"salvo": ["SALVO!", Color(0.15, 0.5, 0.2)],
 	"suicida": ["SI SUICIDA", Color(0.35, 0.3, 0.3)],
 	"rivolta": ["SI RIVOLTA!", Color(0.85, 0.1, 0.08)],
 	"se ne va": ["SE NE VA", Color(0.35, 0.3, 0.3)],
-	"svaligiata": ["CASA SVALIGIATA", Color(0.7, 0.4, 0.05)],
+	"svaligiata": ["RAPINA!", Color(0.75, 0.42, 0.05)],
 	"fuga": ["SCAPPA!", Color(0.35, 0.3, 0.3)],
-	"ricatto": ["RICATTO!", Color(0.7, 0.4, 0.05)],
+	"ricatto": ["RICATTO!", Color(0.75, 0.42, 0.05)],
 }
 
-func _disegna_attentato() -> void:
+## un tentativo: il mandante CONTRO il bersaglio, poi la locazione col sicario, sotto quello che succede
+func _disegna_attentato(r: Rect2) -> void:
 	var t: float = scena["t"]
 	var a := _alfa(t, 4.6)
-	var z := zona
-	draw_rect(z, Color(0.05, 0.03, 0.02, 0.84 * a))
-	draw_string(font_t, Vector2(z.position.x, z.position.y + 58), "ATTENTATO!", HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 44, Color(0.95, 0.2, 0.12, a))
-	draw_string(font_m, Vector2(z.position.x, z.position.y + 96), "%s contro %s" % [scena["snome"], scena["vnome"]], HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 26, Color(0.96, 0.92, 0.82, a))
-	# la carta del luogo scelto dal sicario, al centro
-	var ch := minf(z.size.y - 170, 470.0)
-	var cw := ch * 0.65
-	var cx := z.position.x + z.size.x / 2.0 - cw / 2.0
-	var cy := z.position.y + 118
+	var bianco := Color(0.96, 0.92, 0.82, a)
+	var fh := r.size.y - 110                       # altezza delle figure
+	var cw := minf(fh * 0.65, r.size.x * 0.17)     # la carta del luogo
+	var ch := cw / 0.65
+	fh = minf(fh, ch)
+	var fw := fh * 0.7
+	var gap := 26.0
+	var tot := fw + 90 + fw + gap + 60 + cw + fw * 0.6
+	var x := r.position.x + (r.size.x - tot) / 2.0
+	var y := r.position.y + 8
+	# 1) il mandante
+	var e1 := clampf(t * 2.5, 0.0, 1.0)
+	_figura(img(str(scena["mandante"])), Rect2(x - (1.0 - e1) * 80, y, fw, fh), Color(1, 1, 1, a * e1))
+	draw_string(font_m, Vector2(x - 20, y + fh + 26), str(scena["snome"]), HORIZONTAL_ALIGNMENT_CENTER, fw + 40, 22, Color(0.96, 0.92, 0.82, a * e1))
+	x += fw
+	# VS
+	draw_string(font_h, Vector2(x, y + fh * 0.55), "VS", HORIZONTAL_ALIGNMENT_CENTER, 90, 64, Color(0.95, 0.25, 0.15, a * clampf(t * 2.5 - 0.4, 0.0, 1.0)))
+	x += 90
+	# 2) il bersaglio (diventa rosso se muore)
+	var e2 := clampf(t * 2.5 - 0.3, 0.0, 1.0)
+	var cv := Color(1, 1, 1, a * e2)
+	if scena["esito"] in ["ucciso", "rivolta"] and t > 2.2:
+		var k := clampf((t - 2.2) * 2.0, 0.0, 1.0)
+		cv = Color(1, 1.0 - 0.55 * k, 1.0 - 0.55 * k, a * e2 * (1.0 - 0.4 * k))
+	_figura(img(str(scena["vittima"])), Rect2(x + (1.0 - e2) * 80, y, fw, fh), cv)
+	draw_string(font_m, Vector2(x - 20, y + fh + 26), str(scena["vnome"]), HORIZONTAL_ALIGNMENT_CENTER, fw + 40, 22, Color(0.96, 0.92, 0.82, a * e2))
+	x += fw + gap
+	# freccia verso il luogo
+	var e3 := clampf((t - 0.8) * 2.5, 0.0, 1.0)
+	var ym := y + fh * 0.5
+	draw_line(Vector2(x, ym), Vector2(x + 44 * e3, ym), Color(0.98, 0.83, 0.2, a * e3), 6.0)
+	if e3 > 0.9:
+		draw_colored_polygon(PackedVector2Array([Vector2(x + 56, ym), Vector2(x + 40, ym - 14), Vector2(x + 40, ym + 14)]), Color(0.98, 0.83, 0.2, a))
+	x += 60
+	# 3) la locazione scelta, con il sicario (ladro, paparazzo...) che entra da destra
+	var cy := y + (fh - ch)
 	var lt := img("luoghi/" + str(scena["luogo"]))
 	if lt:
-		draw_texture_rect(lt, Rect2(cx, cy, cw, ch), false, Color(1, 1, 1, a))
-	# la vittima, sovrapposta a sinistra della carta, solo se si trova davvero lì
-	var c_v := Color(1, 1, 1, a)
-	if scena["esito"] in ["ucciso", "rivolta"] and t > 2.3:
-		var k := clampf((t - 2.3) * 2.0, 0.0, 1.0)
-		c_v = Color(1, 1.0 - 0.5 * k, 1.0 - 0.5 * k, a * (1.0 - 0.45 * k))
-	if bool(scena["presente"]):
-		_figura(img(str(scena["vittima"])), Rect2(cx - cw * 0.55, cy + ch * 0.18, cw * 0.95, ch * 0.82), c_v)
-	else:
-		draw_string(font_m, Vector2(cx - cw * 0.7, cy + ch * 0.55), "non c'è", HORIZONTAL_ALIGNMENT_CENTER, cw * 0.8, 28, Color(0.8, 0.78, 0.7, a))
-	# il sicario entra da destra
-	var e := clampf((t - 0.5) / 1.2, 0.0, 1.0)
-	e = e * e * (3.0 - 2.0 * e)
-	var sx := cx + cw * 0.55 + (1.0 - e) * (z.end.x - cx)
-	_figura(img(str(scena["sicario"])), Rect2(sx, cy + ch * 0.12, cw * 1.0, ch * 0.88), Color(1, 1, 1, a), true)
-	# il timbro con l'esito
-	if t > 2.1:
-		var k := clampf((t - 2.1) * 4.0, 0.0, 1.0)
+		draw_texture_rect(lt, Rect2(x, cy, cw, ch), false, Color(1, 1, 1, a * e3))
+	if not bool(scena["presente"]):
+		draw_string(font_m, Vector2(x, cy + 26), "il bersaglio non c'è", HORIZONTAL_ALIGNMENT_CENTER, cw, 18, Color(0.98, 0.83, 0.2, a * e3))
+	var e4 := clampf((t - 1.2) / 0.8, 0.0, 1.0)
+	e4 = e4 * e4 * (3.0 - 2.0 * e4)
+	var sx := x + cw * 0.45 + (1.0 - e4) * 160.0
+	_figura(img(str(scena["sicario"])), Rect2(sx, cy + ch * 0.15, cw * 0.9, ch * 0.85), Color(1, 1, 1, a * e4), true)
+	draw_string(font_m, Vector2(x - 10, y + fh + 26), str(scena["snome_sicario"]), HORIZONTAL_ALIGNMENT_CENTER, cw + fw * 0.6 + 20, 20, Color(0.96, 0.92, 0.82, a * e4))
+	# 4) sotto: il timbro con l'esito e cosa succede
+	if t > 2.0:
+		var k := clampf((t - 2.0) * 4.0, 0.0, 1.0)
 		var es: Array = ESITI.get(str(scena["esito"]), ["?", Color.BLACK])
-		var sc := 2.2 - 1.2 * k
 		var c: Color = es[1]
 		c.a = a * k
-		draw_set_transform(Vector2(cx + cw / 2.0, cy + ch * 0.5), -0.22, Vector2(sc, sc))
-		var tw := font_h.get_string_size(es[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x
-		draw_rect(Rect2(-tw / 2.0 - 18, -52, tw + 36, 72), Color(0.97, 0.94, 0.86, 0.85 * a * k))
-		draw_rect(Rect2(-tw / 2.0 - 18, -52, tw + 36, 72), c, false, 5.0)
-		draw_string(font_h, Vector2(-tw / 2.0, 6), es[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 64, c)
+		var by := r.end.y - 52
+		var tw := font_h.get_string_size(es[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 46).x
+		var txt := str(scena.get("testo", ""))
+		var tw2 := font_m.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+		var bw := minf(r.size.x - 40, tw + tw2 + 70)
+		var bx := r.position.x + (r.size.x - bw) / 2.0
+		var sc := 1.6 - 0.6 * k
+		draw_rect(Rect2(bx, by - 8, bw, 56), Color(0.97, 0.94, 0.86, 0.95 * a * k))
+		draw_rect(Rect2(bx, by - 8, bw, 56), c, false, 4.0)
+		draw_set_transform(Vector2(bx + 16 + tw / 2.0, by + 20), -0.06, Vector2(sc, sc))
+		draw_string(font_h, Vector2(-tw / 2.0, 16), es[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 46, c)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		draw_string(font_m, Vector2(bx + tw + 40, by + 30), txt, HORIZONTAL_ALIGNMENT_LEFT, bw - tw - 52, 24, Color(0.16, 0.12, 0.09, a * k))
 
-func _disegna_luoghi() -> void:
+func _disegna_luoghi(z: Rect2, a: float) -> void:
 	var t: float = luoghi_scena["t"]
-	var a := _alfa(t, 4.6)
-	var z := zona
-	draw_rect(z, Color(0.05, 0.03, 0.02, 0.8 * a))
-	draw_string(font_t, Vector2(z.position.x, z.position.y + 58), "SI SCOPRONO LE LOCAZIONI", HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 40, Color(0.98, 0.83, 0.2, a))
+	draw_string(font_t, Vector2(z.position.x, z.position.y + 42), "LE LOCAZIONI", HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 32, Color(0.98, 0.83, 0.2, a))
 	var righe: Array = luoghi_scena["righe"]
 	var nn := righe.size()
 	if nn == 0:
 		return
 	# ogni carta ha accanto, a sinistra, lo spazio per i personaggi che ci sono sopra
-	var cw := minf(250.0, minf((z.size.x - 40) / (nn * 1.45), (z.size.y - 230) * 0.65))
+	var cw := minf(200.0, minf((z.size.x - 40) / (nn * 1.45 + 0.05), (z.size.y - 90) * 0.65))
 	var ch := cw / 0.65
 	var passo := cw * 1.45
-	var tot := nn * passo - cw * 0.45
-	var x0 := z.position.x + (z.size.x - tot) / 2.0 + cw * 0.4
-	var y0 := z.position.y + 100 + maxf(0, (z.size.y - 200 - ch) / 2.0)
+	var tot := (nn - 1) * passo + cw * 1.45
+	var x0 := z.position.x + (z.size.x - tot) / 2.0 + cw * 0.45
+	var y0 := z.position.y + 56
 	for i in nn:
 		var r: Array = righe[i]
 		var gira := clampf((t - 0.3 - i * 0.25) * 3.0, 0.0, 1.0)
@@ -283,21 +361,17 @@ func _disegna_luoghi() -> void:
 		if lt:
 			draw_texture_rect(lt, Rect2(-cw / 2.0, 0, cw, ch), false, Color(1, 1, 1, a))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		# i personaggi che sono lì, sovrapposti sul lato sinistro della carta
 		var gente: Array = r[1]
 		var nomi: Array = r[2]
 		var k := clampf((t - 0.8 - i * 0.25) * 2.5, 0.0, 1.0)
 		for j in gente.size():
-			var fh := ch * (0.72 if gente.size() == 1 else 0.58)
+			var fh := ch * (0.78 if gente.size() == 1 else 0.62)
 			var fx := x - cw * 0.42 + j * cw * 0.28
-			var fy := y0 + ch - fh + j * 8 + (1.0 - k) * 40
-			var tg := img(str(gente[j]))
+			var fy := y0 + ch - fh + j * 6
 			if str(gente[j]).begins_with("famiglie/"):
-				# chi non ha un incarico: lo stemma della famiglia, più piccolo
-				fh *= 0.55
-				fy = y0 + ch - fh - 6 + j * 8
-			_figura(tg, Rect2(fx, fy, cw * 0.75, fh), Color(1, 1, 1, a * k))
-		var ny := y0 + ch + 30
-		for nm in nomi:
-			draw_string(font_m, Vector2(x - cw * 0.3, ny), str(nm), HORIZONTAL_ALIGNMENT_CENTER, cw * 1.4, 21, Color(0.96, 0.92, 0.82, a * k))
-			ny += 24
+				fh *= 0.5
+				fy = y0 + ch - fh - 4 + j * 6
+			_figura(img(str(gente[j])), Rect2(fx, fy, cw * 0.75, fh), Color(1, 1, 1, a * k))
+		var ny := y0 + ch + 20
+		var lista := ", ".join(nomi) if not nomi.is_empty() else "nessuno"
+		draw_string(font_m, Vector2(x - cw * 0.35, ny), lista, HORIZONTAL_ALIGNMENT_CENTER, cw * 1.4, 17, Color(0.96, 0.92, 0.82, a * k))
