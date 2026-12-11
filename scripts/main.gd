@@ -884,10 +884,14 @@ func ritratto(g: int) -> String:
 			return "personaggi/" + u + ("_ribelle" if rib else "")
 	if g == motore.leader and motore.fase_golpe >= 0:
 		return "personaggi/primo_ribelle"
-	# senza incarico: il selfie (se gioca dal telefono e l'ha fatto) oppure lo stemma della famiglia
-	if g < gioc_posti.size() and tex.has("selfie:%d" % int(gioc_posti[g].get("slot", -1))):
-		return "selfie:%d" % int(gioc_posti[g]["slot"])
+	# senza incarico: lo stemma della famiglia (il selfie sta nell'angolo del box)
 	return "famiglie/" + motore.G[g]["fam"]
+
+## il selfie del giocatore, se gioca dal telefono e l'ha fatto
+func selfie(g: int) -> String:
+	if g >= 0 and g < gioc_posti.size() and tex.has("selfie:%d" % int(gioc_posti[g].get("slot", -1))):
+		return "selfie:%d" % int(gioc_posti[g]["slot"])
+	return ""
 
 func _area_cliccata(a: String) -> void:
 	var d := domanda_attiva()
@@ -993,18 +997,21 @@ func _tavolo(W: float, H: float) -> void:
 		_tutor(col, top, W - col, H - top - basso)
 	radice = sotto
 
-## fuori dal Golpe al posto della mappa: la copertina in penombra, la fase in grande
+## fuori dal Golpe al posto della mappa: il fondale della fase (illustrato nello stile delle carte) e la fase in alto
 func _palcoscenico(P: Dictionary) -> void:
 	var z := rett_mappa
 	_riq(radice, z.position.x, z.position.y, z.size.x, z.size.y, Color(0.09, 0.06, 0.04), Color(0.09, 0.06, 0.04), 0, 0)
-	var f := _fig(radice, "copertina", z.position.x, z.position.y, z.size.x, z.size.y, Color(0.42, 0.38, 0.34))
+	var fz := int(P["fase"])
+	var nome := ("fondali/fase%d" % fz) if fz >= 1 and fz <= 9 else "fondali/elezione"
+	var f := _fig(radice, nome, z.position.x, z.position.y, z.size.x, z.size.y, Color(0.92, 0.9, 0.88))
 	f.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	f.clip_contents = true
 	var fasi := ["", "Carte politiche", "Incarichi", "Aiuti dall'estero", "Bilancio", "Località", "Assassinii", "Attività bancaria", "Colpo di Stato?", "Fine del round"]
-	var fz := int(P["fase"])
-	var titolo: String = fasi[fz] if fz >= 1 and fz <= 9 else "Elezione del Presidente"
-	_et(radice, ("Fase %d" % fz) if fz >= 1 and fz <= 9 else "", 30, BANANA, z.position.x, z.position.y + z.size.y * 0.36, z.size.x, font_m, true)
-	_et(radice, titolo, 64, CREMA, z.position.x, z.position.y + z.size.y * 0.36 + 40, z.size.x, font_t, true)
+	var titolo: String = (("Fase %d - " % fz) + fasi[fz]) if fz >= 1 and fz <= 9 else "Elezione del Presidente"
+	# il titolo della fase su un cartiglio in basso, per non coprire il fondale
+	var tw := font_t.get_string_size(titolo, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x + 50
+	_riq(radice, z.position.x + (z.size.x - tw) / 2.0, z.end.y - 66, tw, 52, Color(0.14, 0.09, 0.06, 0.88), BANANA, 2, 10)
+	_et(radice, titolo, 34, BANANA, z.position.x, z.end.y - 62, z.size.x, font_t, true)
 
 ## le domande che hanno bisogno di spazio (carte da scegliere, voti, bilancio, banca) aprono un pannello sopra la mappa
 func _serve_tavoletta(d: Dictionary) -> bool:
@@ -1115,8 +1122,13 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 			_ritratto_basso(tutti[0], x + 4, top, pw * 0.7, y + h - 3 - top, grigio)
 		else:
 			_ritratto_basso(rit, x + 11, top, pw, y + h - 3 - top, grigio)
-		var e2 := minf(30.0, hh * 0.28)
-		_fig(radice, "famiglie/" + x_["f"], x + 12, y + h - e2 - 5, e2, e2, grigio)
+		pass
+	# nell'angolo in basso a sinistra: il selfie (se c'è) o lo stemma della casata
+	var sf := selfie(g)
+	var e2 := minf(58.0, hh * 0.45)
+	if sf != "" or not rit.begins_with("famiglie/"):
+		_riq(radice, x + 10, y + h - e2 - 7, e2 + 4, e2 + 4, Color(0.97, 0.94, 0.86), c, 2, 6)
+		_fig(radice, sf if sf != "" else "famiglie/" + x_["f"], x + 12, y + h - e2 - 5, e2, e2, grigio)
 	# a destra: i voti, poi stato e soldi
 	var sw := 112.0
 	var sx := x + w - sw - 6

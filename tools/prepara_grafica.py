@@ -415,7 +415,9 @@ def luoghi():
     for lid, nome, box in LUOGHI:
         W, H = 420, 600
         fondo = Image.new('RGB', (W, H), (236, 226, 200))
-        cr = m.crop(box)
+        # le illustrazioni dei luoghi (fatte apposta nello stile delle carte) se ci sono, altrimenti un pezzo di mappa
+        sorg = os.path.join(os.path.dirname(__file__), '..', 'sorgenti', 'luoghi', lid + '.jpg')
+        cr = Image.open(sorg).convert('RGB') if os.path.exists(sorg) else m.crop(box)
         s = max(W / cr.width, H / cr.height)
         cr = cr.resize((round(cr.width * s) + 1, round(cr.height * s) + 1), Image.LANCZOS)
         cr = cr.crop(((cr.width - W) // 2, (cr.height - H) // 2, (cr.width - W) // 2 + W, (cr.height - H) // 2 + H))
