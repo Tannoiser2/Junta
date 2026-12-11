@@ -12,4 +12,10 @@ for k in aree:
     aree[k]['poly'] = poli.get(k, [])
 open(os.path.join(q, 'web', 'js', 'aree.js'), 'w', encoding='utf-8').write(
     '// generato da tools/aree_js.py: posizioni sulla mappa intera (3861 x 2599)\nwindow.AREE = ' + json.dumps(aree, ensure_ascii=False) + ';\n')
-print(len(aree), 'aree')
+carte = {}
+for m in re.finditer(r'"(\w+)": \{"n": "([^"]+)", "k": "(\w+)"', s):
+    carte[m.group(1)] = {'n': m.group(2), 'k': m.group(3)}
+quando = json.load(open(os.path.join(q, 'assets', 'carte_quando.json')))
+with open(os.path.join(q, 'web', 'js', 'aree.js'), 'a', encoding='utf-8') as f:
+    f.write('window.CARTE = ' + json.dumps(carte, ensure_ascii=False) + ';\nwindow.QUANDO = ' + json.dumps(quando, ensure_ascii=False) + ';\n')
+print(len(aree), 'aree', len(carte), 'carte')

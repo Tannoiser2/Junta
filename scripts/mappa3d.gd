@@ -463,6 +463,13 @@ func _texture_famiglia(fam_: String) -> Texture2D:
 		for b in 5:
 			im.set_pixel(x, b, c.darkened(0.3))
 			im.set_pixel(x, h - 1 - b, c.darkened(0.3))
+	if selfie_fam.has(fam_):
+		var si: Image = selfie_fam[fam_].duplicate()
+		si.convert(Image.FORMAT_RGBA8)
+		si.resize(92, 92, Image.INTERPOLATE_BILINEAR)
+		im.blend_rect(si, Rect2i(0, 0, 92, 92), Vector2i(w / 2 - 46, h / 2 - 46))
+		tex_fam[fam_] = ImageTexture.create_from_image(im)
+		return tex_fam[fam_]
 	var em: Texture2D = load("res://assets/img/famiglie/%s.webp" % fam_)
 	if em:
 		var ei := em.get_image()
@@ -472,6 +479,18 @@ func _texture_famiglia(fam_: String) -> Texture2D:
 		im.blend_rect(ei, Rect2i(0, 0, 84, 84), Vector2i(w / 2 - 42, h / 2 - 42))
 	tex_fam[fam_] = ImageTexture.create_from_image(im)
 	return tex_fam[fam_]
+
+var mat_band := {}       # fam -> [ShaderMaterial] delle bandierine (per cambiare il disegno con il selfie)
+var selfie_fam := {}    # fam -> Image del selfie del giocatore
+
+## il selfie del giocatore va sulle bandierine della sua famiglia
+func imposta_selfie(fam_: String, im: Image) -> void:
+	selfie_fam[fam_] = im
+	tex_fam.erase(fam_)
+	var t := _texture_famiglia(fam_)
+	for m in mat_band.get(fam_, []):
+		if is_instance_valid(m):
+			m.set_shader_parameter("tex", t)
 
 func _bandierina(fam_: String) -> Node3D:
 	var n := Node3D.new()
@@ -496,6 +515,9 @@ func _bandierina(fam_: String) -> Node3D:
 	var sm := ShaderMaterial.new()
 	sm.shader = mat_shader
 	sm.set_shader_parameter("tex", _texture_famiglia(fam_))
+	if not mat_band.has(fam_):
+		mat_band[fam_] = []
+	mat_band[fam_].append(sm)
 	sm.set_shader_parameter("fase", randf() * 6.0)
 	tela.material_override = sm
 	tela.position = Vector3(pm.size.x / 2.0 + 0.008, cil.height - pm.size.y / 2.0 - 0.005, 0)
@@ -575,6 +597,7 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 			var dz := 0.06 - r * 0.13 if file == 2 else 0.0
 			mi.position = Vector3(dx, 0.03, dz)
 			mi.rotation.y = sin(i * 2.7) * 0.25
+			mi.set_meta("meeple", true)
 			n.add_child(mi)
 	if fam_ != "":
 		var b := _bandierina(fam_)
@@ -593,6 +616,45 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 		l.position = Vector3(0.17, 0.035, 0.17)
 		n.add_child(l)
 	return n
+
+## le figure perse si staccano dalla basetta, cadono sul tavolo accanto e poi spariscono
+func _cadono(pila: Node3D, quota: float) -> void:
+	if radice == null or not is_instance_valid(pila):
+		return
+	var figure := []
+	for c in pila.get_children():
+		if c is MeshInstance3D and c.has_meta("meeple"):
+			figure.append(c)
+	if figure.is_empty():
+		return
+	var quante := clampi(roundi(figure.size() * quota), 1, figure.size())
+	# prima quelle davanti e a destra, così la basetta si svuota da un lato
+	figure.sort_custom(func(x, y): return x.position.x > y.position.x)
+	for i in quante:
+		var mi: MeshInstance3D = figure[i]
+		var gt := mi.global_transform
+		pila.remove_child(mi)
+		radice.add_child(mi)
+		mi.global_transform = gt
+		var fuori := Vector3(mi.position.x - pila.position.x, 0, mi.position.z - pila.position.z)
+		if fuori.length() < 0.02:
+			fuori = Vector3(1, 0, 0.3)
+		fuori = fuori.normalized()
+		var dove := mi.position + fuori * (0.2 + 0.05 * i)
+		dove.y = 0.006
+		var tw := create_tween()
+		tw.tween_interval(0.08 * i)
+		tw.tween_property(mi, "position", mi.position + Vector3(0, 0.06, 0), 0.12)
+		tw.set_parallel(true)
+		tw.tween_property(mi, "position", dove, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		# si rovescia verso l'esterno (sdraiata sul tavolo)
+		var asse := Vector3(fuori.z, 0, -fuori.x).normalized()
+		var fin := Basis(asse, PI / 2.0) * mi.basis
+		tw.tween_method(func(t: float): if is_instance_valid(mi): mi.basis = mi.basis.slerp(fin, t), 0.0, 1.0, 0.35)
+		tw.set_parallel(false)
+		tw.tween_interval(2.2)
+		tw.tween_property(mi, "scale", Vector3(0.01, 0.01, 0.01), 0.5)
+		tw.tween_callback(mi.queue_free)
 
 func aggiorna(p: Dictionary) -> void:
 	P = p
@@ -635,15 +697,28 @@ func aggiorna(p: Dictionary) -> void:
 			if x == null or x["q"] != quante or x["f"] != f:
 				var vecchia: Vector3 = x["n"].position if x != null else px3(pp)
 				if x != null:
+					if quante < x["q"] and x["f"] == f:
+						# perdite: le figure cadono giù dalla basetta
+						_cadono(x["n"], float(x["q"] - quante) / float(x["q"]))
 					x["n"].queue_free()
 				var nodo := _pila(pz[2], f, quante)
 				nodo.position = vecchia
 				radice.add_child(nodo)
 				x = {"n": nodo, "q": quante, "f": f}
 			x["d"] = px3(pp)
+			x["ids"] = gruppi[k].duplicate()
 			nuove[chiave] = x
+	var ids_vivi := {}
+	for u in P.get("un", []):
+		if u["a"] != "":
+			ids_vivi[int(u["id"])] = true
 	for k in pile:
 		if not nuove.has(k):
+			# se l'unità di testa non c'è più è stata eliminata: le figure cadono dalla basetta
+			var ids: Array = pile[k].get("ids", [int(str(k).split("|")[2])])
+			var morte := ids.filter(func(i): return not ids_vivi.has(int(i))).size()
+			if morte > 0:
+				_cadono(pile[k]["n"], float(morte) / float(ids.size()))
 			pile[k]["n"].queue_free()
 	pile = nuove
 	_fuori_mappa()

@@ -96,6 +96,10 @@ func fucilazione(d: Dictionary) -> void:
 	plotone = d
 	plotone["t"] = 0.0
 
+## c'è una scena a tutto schermo (allora la mano a ventaglio si nasconde per non coprirla)
+func scena_attiva() -> bool:
+	return not bil.is_empty() or not scena.is_empty() or not luoghi_scena.is_empty() or not plotone.is_empty() or sfilata_attiva
+
 func occupato() -> bool:
 	if not plotone.is_empty():
 		return true
@@ -292,14 +296,14 @@ func _mucchio(m: Dictionary) -> void:
 	var n := mini(int(m["n"]), 10)
 	for i in n:
 		draw_set_transform(p + Vector2(i * 7 - n * 3.5, -i * 4), -0.12 + i * 0.03, Vector2.ONE)
-		_banconota(Vector2(84, 42), a)
+		_banconota(Vector2(100, 50), a)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if str(m["et"]) != "":
-		var tw := font_t.get_string_size(m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
-		var r := Rect2(p.x - tw / 2.0 - 10, p.y - n * 4 - 62, tw + 20, 36)
+		var tw := font_t.get_string_size(m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+		var r := Rect2(p.x - tw / 2.0 - 10, p.y - n * 4 - 72, tw + 20, 42)
 		draw_rect(r, Color(0.14, 0.3, 0.14, 0.92 * a))
 		draw_rect(r, Color(0.98, 0.83, 0.2, a), false, 2.0)
-		draw_string(font_t, Vector2(r.position.x + 10, r.position.y + 28), m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.98, 0.83, 0.2, a))
+		draw_string(font_t, Vector2(r.position.x + 10, r.position.y + 33), m["et"], HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.98, 0.83, 0.2, a))
 
 ## la fase 6 in un colpo d'occhio: sopra le locazioni con chi c'è davvero, sotto un tentativo alla volta
 func _disegna_fase6() -> void:
@@ -623,19 +627,20 @@ func _disegna_bilancio() -> void:
 		if pm > 0:
 			var k := clampf((t - 0.9 - i * 0.35) / 1.0, 0.0, 1.0)
 			if k > 0.0:
-				var dest := Vector2(cx + cw * 0.22, piede_y - fh * 0.25)
+				var dest := Vector2(cx + cw * 0.18, piede_y - fh * 0.3)
 				var e := k * k * (3.0 - 2.0 * k)
 				var pp := cp.lerp(dest, e) - Vector2(0, sin(PI * e) * 80.0)
 				for j in mini(pm, 6):
-					draw_set_transform(pp + Vector2(j * 5 - 12, -j * 4), -0.15 + j * 0.05, Vector2.ONE)
-					_banconota(Vector2(70, 35), a)
+					draw_set_transform(pp + Vector2(j * 7 - 16, -j * 6), -0.15 + j * 0.05, Vector2.ONE)
+					_banconota(Vector2(110, 55), a)
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 				if k >= 1.0:
 					var et := "+%d mil." % pm
-					var tw := font_t.get_string_size(et, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
-					var r := Rect2(dest.x - tw / 2.0 - 8, dest.y - 64, tw + 16, 30)
-					draw_rect(r, Color(0.14, 0.3, 0.14, 0.92 * a))
-					draw_string(font_t, Vector2(r.position.x + 8, r.position.y + 23), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.98, 0.83, 0.2, a))
+					var tw := font_t.get_string_size(et, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+					var r := Rect2(dest.x - tw / 2.0 - 10, dest.y - 92, tw + 20, 44)
+					draw_rect(r, Color(0.14, 0.3, 0.14, 0.94 * a))
+					draw_rect(r, Color(0.98, 0.83, 0.2, a), false, 2.0)
+					draw_string(font_t, Vector2(r.position.x + 10, r.position.y + 34), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color(0.98, 0.83, 0.2, a))
 		# i voti: sotto il personaggio, poi scendono nella riga scelta
 		var sp := Vector2(cx, y_box)
 		var vt: Dictionary = x.get("vt", {})

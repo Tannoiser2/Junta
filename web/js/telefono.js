@@ -223,11 +223,16 @@ function situazione() {
   h += `<div class="stato">Banca: ${{ aperta: 'aperta', pranzo: 'chiusa per pranzo', ferie: 'chiusa per ferie', festa: 'giorno di festa' }[P.banca] || P.banca}</div></div>`;
   return h;
 }
+// quando si gioca una carta (lo stesso testo della TV)
+function quandoCarta(c) {
+  const Q = window.QUANDO || {}; const C = window.CARTE || {};
+  return Q[c] || Q[(C[c] || {}).k] || '';
+}
 function mano() {
   const P = S.P;
   const g = P.g[io];
   let h = '<div class="box"><div class="tit">La tua mano</div><div class="carte">';
-  for (const c of mio.mano || []) h += `<div class="c" data-big="carte/${c}"><img src="${img('carte/' + c)}" alt=""></div>`;
+  for (const c of mio.mano || []) h += `<div class="c" data-big="carte/${c}"><img src="${img('carte/' + c)}" alt=""><div class="quando">${esc(quandoCarta(c))}</div></div>`;
   if (!(mio.mano || []).length) h += '<div class="tenue">Nessuna carta</div>';
   h += '</div>';
   if (g.infl.length) {
@@ -412,7 +417,8 @@ function puntiMappa(d) {
   return p;
 }
 function mappaUI(d) {
-  let h = '<canvas id="mappina" class="mappina"></canvas><div class="nota">Tocca l\'area evidenziata in giallo</div>';
+  let h = '<div class="zoombar"><button id="zoomPiu">Ingrandisci</button><button id="zoomMeno">Riduci</button><button id="zoomTutta">Tutta la mappa</button></div>';
+  h += '<canvas id="mappina" class="mappina"></canvas><div class="nota">Tocca l\'area evidenziata in giallo. Trascina per spostare la mappa, pizzica con due dita per ingrandire.</div>';
   // le scelte che non sono aree (per esempio «nessuno») restano pulsanti
   const altre = d.opz.map((o, i) => ({ o, i })).filter((x) => !areaDi(x.o));
   if (altre.length) {
@@ -428,41 +434,49 @@ function disegnaMappina(d) {
   const A = window.AREE || {};
   const punti = puntiMappa(d);
   const centro = A[d.da] ? d.da : (A[d.area] ? d.area : '');
-  // il riquadro: l'unità da spostare al centro, abbastanza largo da contenere tutte le destinazioni
-  const xs = punti.map((p) => A[p.a].x);
-  const ys = punti.map((p) => A[p.a].y);
-  let cx; let cy;
-  if (centro) { cx = A[centro].x; cy = A[centro].y; } else { cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (Math.min(...ys) + Math.max(...ys)) / 2; }
-  let mezzoL = 520; let mezzoA = 380;
-  for (let k = 0; k < xs.length; k++) { mezzoL = Math.max(mezzoL, Math.abs(xs[k] - cx) + 240); mezzoA = Math.max(mezzoA, Math.abs(ys[k] - cy) + 200); }
+  const ML = 3861; const MA = 2599;
   const w = cv.clientWidth || 340;
-  const h = Math.round(w * 0.8);
+  // alta quanto lo schermo lo permette, così le zone non si accavallano
+  const h = Math.round(Math.max(w * 0.8, Math.min(w * 1.25, (window.innerHeight || 700) * 0.62)));
   const rap = w / h;
-  if (mezzoL / mezzoA < rap) mezzoL = mezzoA * rap; else mezzoA = mezzoL / rap;
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   cv.style.height = h + 'px';
-  // senza uscire dalla mappa
-  mezzoL = Math.min(mezzoL, 3861 / 2); mezzoA = Math.min(mezzoA, 2599 / 2);
-  if (mezzoL / mezzoA < rap) mezzoA = mezzoL / rap; else mezzoL = mezzoA * rap;
-  cx = Math.max(mezzoL, Math.min(3861 - mezzoL, cx)); cy = Math.max(mezzoA, Math.min(2599 - mezzoA, cy));
-  const x0 = cx - mezzoL; const y0 = cy - mezzoA;
-  const sc = w / (2 * mezzoL);
-  const verso = (x, y) => [(x - x0) * sc, (y - y0) * sc];
+  // la vista: centro (vx, vy) e mezza larghezza vl (in pixel della mappa)
+  const xs = punti.map((p) => A[p.a].x);
+  const ys = punti.map((p) => A[p.a].y);
+  let vx; let vy; let vl;
+  if (centro) {
+    // subito lo zoom sulla zona dell'unità da muovere (con le destinazioni vicine)
+    vx = A[centro].x; vy = A[centro].y; vl = 430;
+    for (let k = 0; k < xs.length; k++) {
+      vl = Math.max(vl, Math.min(900, Math.abs(xs[k] - vx) + 200), Math.min(900, (Math.abs(ys[k] - vy) + 170) * rap));
+    }
+  } else {
+    vx = (Math.min(...xs) + Math.max(...xs)) / 2; vy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    vl = 520;
+    for (let k = 0; k < xs.length; k++) vl = Math.max(vl, Math.abs(xs[k] - vx) + 240, (Math.abs(ys[k] - vy) + 200) * rap);
+  }
+  const VL_MIN = 180; const VL_MAX = ML / 2;
+  const limita = () => {
+    vl = Math.max(VL_MIN, Math.min(VL_MAX, vl));
+    const va = vl / rap;
+    vx = Math.max(vl, Math.min(ML - vl, vx));
+    vy = va * 2 >= MA ? MA / 2 : Math.max(va, Math.min(MA - va, vy));
+  };
+  limita();
+  const x0f = () => vx - vl; const y0f = () => vy - vl / rap;
+  const scf = () => w / (2 * vl);
+  const verso = (x, y) => [(x - x0f()) * scf(), (y - y0f()) * scf()];
   const g = cv.getContext('2d');
   const disegnaTutto = () => {
+    const x0 = x0f(); const y0 = y0f(); const va = vl / rap;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#2a1a10'; g.fillRect(0, 0, w, h);
     if (mappaImg && mappaImg.complete) {
-      const k = mappaImg.naturalWidth / MAPPA_LARGA; g.drawImage(mappaImg, x0 * k, y0 * k, 2 * mezzoL * k, 2 * mezzoA * k, 0, 0, w, h);
+      const k = mappaImg.naturalWidth / MAPPA_LARGA; g.drawImage(mappaImg, x0 * k, y0 * k, 2 * vl * k, 2 * va * k, 0, 0, w, h);
     }
     g.font = '600 13px Oswald, sans-serif'; g.textAlign = 'center';
-    if (centro) {
-      const [px, py] = verso(A[centro].x, A[centro].y);
-      g.lineWidth = 4; g.strokeStyle = '#c0261a'; g.beginPath(); g.arc(px, py, 24, 0, 7); g.stroke();
-      g.fillStyle = '#c0261a'; g.fillRect(px - 30, py + 26, 60, 18); g.fillStyle = '#fff'; g.fillText('DA QUI', px, py + 40);
-    }
-    // le aree intere illuminate (non cerchi), e le frecce rosse dall'unità
     for (const p of punti) {
       const poly = A[p.a].poly || [];
       if (poly.length > 2) {
@@ -471,6 +485,14 @@ function disegnaMappina(d) {
         g.closePath();
         g.fillStyle = 'rgba(249,211,58,.32)'; g.fill();
         g.lineWidth = 3; g.strokeStyle = '#f9d33a'; g.stroke();
+      }
+    }
+    if (centro) {
+      const poly = A[centro].poly || [];
+      if (poly.length > 2) {
+        g.beginPath();
+        poly.forEach((q, i) => { const [qx, qy] = verso(q[0], q[1]); if (i) g.lineTo(qx, qy); else g.moveTo(qx, qy); });
+        g.closePath(); g.lineWidth = 4; g.strokeStyle = '#c0261a'; g.stroke();
       }
     }
     if (centro && d.tipo === 'dest') {
@@ -485,8 +507,14 @@ function disegnaMappina(d) {
         g.fillStyle = '#c0261a'; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx - ux * 16 - uy * 9, by - uy * 16 + ux * 9); g.lineTo(bx - ux * 16 + uy * 9, by - uy * 16 - ux * 9); g.fill();
       }
     }
+    if (centro) {
+      const [px, py] = verso(A[centro].x, A[centro].y);
+      g.lineWidth = 4; g.strokeStyle = '#c0261a'; g.beginPath(); g.arc(px, py, 24, 0, 7); g.stroke();
+      g.fillStyle = '#c0261a'; g.fillRect(px - 30, py + 26, 60, 18); g.fillStyle = '#fff'; g.fillText('DA QUI', px, py + 40);
+    }
     for (const p of punti) {
       const [px, py] = verso(A[p.a].x, A[p.a].y);
+      if (px < -40 || px > w + 40 || py < -40 || py > h + 40) continue;
       const nome = A[p.a].n.length > 20 ? A[p.a].n.slice(0, 19) + '.' : A[p.a].n;
       const tw = g.measureText(nome).width + 10;
       const lx = Math.max(tw / 2 + 2, Math.min(w - tw / 2 - 2, px));
@@ -498,13 +526,16 @@ function disegnaMappina(d) {
   if (!mappaImg) { mappaImg = new Image(); mappaImg.src = img('mappa'); }
   if (mappaImg.complete) disegnaTutto(); else mappaImg.onload = () => disegnaTutto();
   disegnaTutto();
-  cv._punti = punti.map((p) => verso(A[p.a].x, A[p.a].y));
-  cv.onclick = (e) => {
-    const r = cv.getBoundingClientRect();
-    const mx = e.clientX - r.left; const my = e.clientY - r.top;
+  const zoom = (f, sx, sy) => {
+    // ingrandisce tenendo fermo il punto (sx, sy) dello schermo
+    const mx = x0f() + sx / scf(); const my = y0f() + sy / scf();
+    vl *= f; limita();
+    vx += mx - (x0f() + sx / scf()); vy += my - (y0f() + sy / scf());
+    limita(); disegnaTutto();
+  };
+  const scegli = (mx, my) => {
+    const mxm = x0f() + mx / scf(), mym = y0f() + my / scf();
     let meglio = null; let dist = 44;
-    // prima: il tocco dentro un'area illuminata
-    const mxm = x0 + mx / sc, mym = y0 + my / sc;
     for (const p of punti) {
       const poly = A[p.a].poly || [];
       let dentro = false;
@@ -525,6 +556,45 @@ function disegnaMappina(d) {
     if (d.tipo === 'dest') rispondi(d, { a: String(o.v), n: destN });
     else rispondi(d, o.v);
   };
+  // tocco: un dito trascina, due dita pizzicano; un tocco fermo sceglie l'area
+  const dita = new Map();
+  let mosso = false; let dist0 = 0; let vl0 = 0;
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.onpointerdown = (e) => {
+    try { cv.setPointerCapture(e.pointerId); } catch (_) { /* puntatore sintetico */ }
+    dita.set(e.pointerId, pos(e));
+    if (dita.size === 1) mosso = false;
+    if (dita.size === 2) { const [a, b] = [...dita.values()]; dist0 = Math.hypot(a[0] - b[0], a[1] - b[1]); vl0 = vl; mosso = true; }
+  };
+  cv.onpointermove = (e) => {
+    if (!dita.has(e.pointerId)) return;
+    const prima = dita.get(e.pointerId); const ora = pos(e);
+    if (dita.size === 1) {
+      const dx = ora[0] - prima[0], dy = ora[1] - prima[1];
+      if (!mosso && Math.hypot(dx, dy) < 8) return;
+      mosso = true;
+      vx -= dx / scf(); vy -= dy / scf(); limita(); disegnaTutto();
+      dita.set(e.pointerId, ora);
+    } else if (dita.size === 2) {
+      dita.set(e.pointerId, ora);
+      const [a, b] = [...dita.values()];
+      const dd = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (dist0 > 10 && dd > 10) zoom((vl0 * dist0 / dd) / vl, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    }
+  };
+  const su = (e) => {
+    if (!dita.has(e.pointerId)) return;
+    const p = pos(e);
+    dita.delete(e.pointerId);
+    if (dita.size === 0 && !mosso) scegli(p[0], p[1]);
+  };
+  cv.onpointerup = su; cv.onpointercancel = (e) => { dita.delete(e.pointerId); mosso = true; };
+  cv.onwheel = (e) => { e.preventDefault(); const p = pos(e); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, p[0], p[1]); };
+  const bz = document.getElementById('zoomPiu'); const bm = document.getElementById('zoomMeno'); const bt = document.getElementById('zoomTutta');
+  if (bz) bz.onclick = () => zoom(1 / 1.4, w / 2, h / 2);
+  if (bm) bm.onclick = () => zoom(1.4, w / 2, h / 2);
+  if (bt) bt.onclick = () => { vl = VL_MAX; vx = ML / 2; vy = MA / 2; limita(); disegnaTutto(); };
+  cv._punti = punti.map((p) => verso(A[p.a].x, A[p.a].y)).filter(([x, y]) => x > 4 && y > 4 && x < w - 4 && y < h - 4);
 }
 function rispondi(d, v) {
   if (inviate[d.id]) return;
@@ -619,3 +689,4 @@ async function avvio() {
   else disegna();
 }
 avvio();
+window._mappaProva = { mappaUI, disegnaMappina };

@@ -55,7 +55,9 @@ input { font-family: 'Macchina', monospace; font-size: 24px; width: 100%; paddin
 .grande img { max-width: 92vw; max-height: 86vh; border-radius: 12px; }
 .attesa { animation: pulsa 1.4s infinite; }
 @keyframes pulsa { 50% { opacity: .55; } }
-.mappina { display: block; width: 100%; border-radius: 10px; border: 2px solid var(--banana); margin: 6px 0; touch-action: manipulation; background: #2a1a10; }
+.mappina { display: block; width: 100%; border-radius: 10px; border: 2px solid var(--banana); margin: 6px 0; touch-action: none; background: #2a1a10; }
+.zoombar { display: flex; gap: 6px; margin-top: 6px; }
+.zoombar button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 14px; white-space: nowrap; }
 .nota { font-family: 'Oswald', sans-serif; font-size: 15px; color: #d8c9a8; text-align: center; }
 .voti { font-family: 'Oswald', sans-serif; font-size: 20px; background: var(--banana); color: var(--inch); border-radius: 8px; padding: 4px 10px; margin: 6px 0; display: inline-block; }
 .voti b { font-size: 26px; color: #a3221a; }
@@ -63,3 +65,4 @@ input { font-family: 'Macchina', monospace; font-size: 24px; width: 100%; paddin
 .selfie img { width: 96px; height: 96px; border-radius: 50%; border: 3px solid var(--banana); display: block; margin: 4px auto; object-fit: cover; }
 label.bottone { display: block; background: var(--legno2); color: var(--carta); border: 2px solid var(--banana); border-radius: 10px; padding: 10px; margin: 6px 0; font-family: 'Oswald', sans-serif; font-size: 18px; cursor: pointer; }
 .unita { display: inline-block; font-family: 'Oswald', sans-serif; font-size: 18px; color: var(--banana); margin: 4px 8px 4px 0; }
+.carte .c .quando { font-family: 'Oswald', sans-serif; font-size: 12px; line-height: 1.2; color: #d8c9a8; margin-top: 3px; }

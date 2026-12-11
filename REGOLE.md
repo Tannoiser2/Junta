@@ -4,7 +4,7 @@ Il regolamento come compare nel gioco (pulsante *Regole*), seguito dalle scelte 
 
 ## Benvenuti nella Repubblica delle Banane
 
-Junta è un gioco di potere, intrighi, denaro e rivoluzioni. Ogni giocatore guida una delle sette famiglie più ricche dell'isola (Sigaro, Automobile, Orologio, Bicchiere, Diamante, Occhiali, Piume).
+Junta è un gioco di potere, intrighi, denaro e rivoluzioni. Ogni giocatore guida una delle sette famiglie più ricche dell'isola, ognuna con il suo colore e il ritratto del suo capofamiglia (o il selfie di chi gioca dal telefono).
 
 Il Governo riceve ogni anno gli aiuti allo sviluppo da una superpotenza che non fa domande. Lo scopo è semplice: far finire quei soldi nel proprio conto in Svizzera.
 

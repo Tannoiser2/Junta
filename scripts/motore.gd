@@ -1774,7 +1774,12 @@ func azioni_golpe(g: int, ribellione: bool, mosso: bool) -> Array:
 		if d["k"] == "gol" and not d.get("inizio", false) and requisiti_ok(g, c):
 			o.append(opzione("carta:" + c, d["n"], {"img": "carte/" + c}))
 		if d["k"] == "cor" and d.has("unita") and soldi(g) >= 1:
-			o.append(opzione("carta:" + c, d["n"], {"img": "carte/" + c}))
+			var ce := false
+			for u in unita:
+				if d["unita"].has(u["t"]) and u["a"] != "" and capo(u) != g:
+					ce = true
+			if ce:
+				o.append(opzione("carta:" + c, d["n"], {"img": "carte/" + c}))
 	return o
 
 func turno_golpe(g: int, ribellione: bool) -> void:

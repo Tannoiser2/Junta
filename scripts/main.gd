@@ -65,6 +65,7 @@ var rett_scena := Rect2()      # dove stanno le scene (la parte destra senza il 
 var sopra: Control              # scelte, pulsanti e carte: sopra le scene
 var aperti := {}                # g -> true: box srotolati durante il Golpe
 var vedi_mappa := false
+var scena_era := false
 var fg_prima := -1
 var m2d: Mappa2D
 var m3d: Mappa3D
@@ -101,6 +102,7 @@ func _ready() -> void:
 	sopra.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sopra.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	par = rete.parametri()
+	_carica_chiave()
 	if not rete.web:
 		for a in OS.get_cmdline_user_args():
 			var kv := a.split("=")
@@ -162,6 +164,9 @@ func _process(d: float) -> void:
 		if fumetti[g][1] <= 0:
 			fumetti.erase(g)
 			sporco = true
+	if effetti != null and effetti.scena_attiva() != scena_era:
+		scena_era = effetti.scena_attiva()
+		sporco = true
 	if not cronaca.is_empty():
 		var c: Dictionary = cronaca[0]
 		if c["t"] == 0.0:
@@ -353,6 +358,20 @@ func _menu(W: float, H: float) -> void:
 	_btn(radice, "Vista del tavolo: " + ("3D" if tre_d else "2D"), 24, x, y, bw, hb * 0.8, func():
 		tre_d = not tre_d
 		ridisegna())
+	y += hb * 0.8 + 14
+	_btn(radice, "Selfie a tema: " + ("chiave Google impostata" if chiave_google != "" else "metti la chiave Google"), 20, x, y, bw, hb * 0.7, func():
+		var le := LineEdit.new()
+		le.placeholder_text = "Chiave API di Google AI Studio (resta solo su questo schermo)"
+		le.secret = true
+		le.text = chiave_google
+		le.position = Vector2(x, y + hb * 0.7 + 8)
+		le.size = Vector2(bw, 48)
+		le.add_theme_font_size_override("font_size", 20)
+		radice.add_child(le)
+		le.grab_focus()
+		le.text_submitted.connect(func(t):
+			_salva_chiave(t)
+			ridisegna()), true, LEGNO2)
 	_et(radice, "Da 4 a 7 famiglie: i posti vuoti li prendono i giocatori finti, che non hanno scrupoli.", 20, Color(0.85, 0.8, 0.7), 0, H - 60, W, font_b, true)
 
 func riprendi() -> void:
@@ -398,12 +417,13 @@ func giocatori_sala() -> Array:
 		if l.size() >= MAX:
 			break
 		l.append({"nome": posti[s]["nome"], "tipo": "tel", "slot": s, "uid": posti[s]["uid"]})
-	var k := 0
 	while l.size() < maxi(totale, 4):
-		l.append({"nome": Dati.NOMI_IA[k % Dati.NOMI_IA.size()], "tipo": "ia", "slot": -1})
-		k += 1
+		l.append({"nome": "", "tipo": "ia", "slot": -1})
 	for g in l:
 		g["fam"] = Dati.FAMIGLIE[fam_i]
+		# il personaggio finto ha il nome del ritratto della sua famiglia
+		if g["tipo"] == "ia":
+			g["nome"] = Dati.NOMI_IA[fam_i % Dati.NOMI_IA.size()]
 		fam_i += 1
 	return l
 
@@ -436,7 +456,7 @@ func _sala(W: float, H: float) -> void:
 		_fig(radice, "famiglie/" + g["fam"], lx + 8, y + 2, rh - 12, rh - 12)
 		_et(radice, g["nome"], 28, INCH, lx + rh + 8, y + (rh - 8) / 2.0 - 20, lw * 0.5, font_t)
 		var tipo := {"schermo": "gioca da questo schermo", "tel": "dal telefono", "ia": "giocatore finto"}
-		_et(radice, Dati.NOMI_FAMIGLIE[g["fam"]] + " - " + tipo[g["tipo"]], 20, LEGNO2, lx + lw * 0.5, y + (rh - 8) / 2.0 - 14, lw * 0.5 - 10, font_b)
+		_et(radice, tipo[g["tipo"]], 20, LEGNO2, lx + lw * 0.5, y + (rh - 8) / 2.0 - 14, lw * 0.5 - 10, font_b)
 		y += rh
 	var by := H - 230.0
 	_btn(radice, "Meno famiglie", 22, lx, by, 230, 60, func():
@@ -706,6 +726,7 @@ func inizia_partita() -> void:
 
 func _avvia_motore() -> void:
 	await get_tree().process_frame
+	_selfie_bandiere()
 	if par.has("prova_golpe"):
 		_prova_golpe()
 		return
@@ -884,7 +905,9 @@ func ritratto(g: int) -> String:
 			return "personaggi/" + u + ("_ribelle" if rib else "")
 	if g == motore.leader and motore.fase_golpe >= 0:
 		return "personaggi/primo_ribelle"
-	# senza incarico: lo stemma della famiglia (il selfie sta nell'angolo del box)
+	# senza incarico: il selfie, se c'è, altrimenti il ritratto del capofamiglia
+	if selfie(g) != "":
+		return selfie(g)
 	return "famiglie/" + motore.G[g]["fam"]
 
 ## il selfie del giocatore, se gioca dal telefono e l'ha fatto
@@ -948,7 +971,7 @@ func _tavolo(W: float, H: float) -> void:
 		# nel Golpe i box sono chiusi (nome e ruoli); toccandone uno si srotola con tutto il resto
 		var y := top + 4
 		var disp := H - top - 8
-		var aperto_h := 200.0
+		var aperto_h := 250.0
 		var chiuso_h := clampf((disp - aperti.size() * aperto_h) / maxf(1, n - aperti.size()), 52.0, 76.0)
 		for i in n:
 			var g := int(ordine[i])
@@ -986,7 +1009,7 @@ func _tavolo(W: float, H: float) -> void:
 	_cronaca_box()
 	var sotto := radice
 	radice = sopra
-	if not tav and io() >= 0 and motore.fase < 10:
+	if not tav and io() >= 0 and motore.fase < 10 and not effetti.scena_attiva():
 		_mano(col, H - basso, W - col)
 	_basso(P, d, col, H - basso, W - col, basso)
 	if tav:
@@ -1080,7 +1103,7 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	var asc_n := font_t.get_ascent(pxn)
 	var pxf := pxn - 4
 	var asc_f := font_m.get_ascent(pxf)
-	var fam: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "")
+	var fam := ""
 	var uff: Array = x_["u"].duplicate()
 	if pres:
 		uff.push_front("presidente")
@@ -1109,7 +1132,7 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	var hh := y + h - top - 4
 	# ritratto: la figura del ruolo, oppure (senza ruolo) il selfie o lo stemma della famiglia
 	var rit := ritratto(g)
-	var pw := minf(hh * 1.0, w * 0.27)
+	var pw := minf(hh * 1.3, maxf(w * 0.33, minf(w * 0.48, hh * 1.1)))
 	if rit.begins_with("famiglie/") or rit.begins_with("selfie:"):
 		var e := minf(pw, hh) * 0.9
 		_fig(radice, rit, x + 12 + (pw - e) / 2.0, top + (hh - e) / 2.0, e, e, grigio)
@@ -1117,18 +1140,19 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 		var tutti := ritratti(g)
 		if tutti.size() >= 2:
 			# due incarichi: la seconda figura un po' dietro e spostata
-			pw = minf(hh * 1.35, w * 0.36)
-			_ritratto_basso(tutti[1], x + 11 + pw * 0.34, top, pw * 0.7, y + h - 3 - top, grigio.darkened(0.15))
-			_ritratto_basso(tutti[0], x + 4, top, pw * 0.7, y + h - 3 - top, grigio)
+			pw = minf(hh * 1.6, w * 0.38)
+			_ritratto_basso(tutti[1], x + 11 + pw * 0.26, top - 4, pw * 0.76, y + h - 3 - top + 4, grigio.darkened(0.15))
+			_ritratto_basso(tutti[0], x + 2, top, pw * 0.76, y + h - 3 - top, grigio)
 		else:
 			_ritratto_basso(rit, x + 11, top, pw, y + h - 3 - top, grigio)
 		pass
 	# nell'angolo in basso a sinistra: il selfie (se c'è) o lo stemma della casata
 	var sf := selfie(g)
 	var e2 := minf(58.0, hh * 0.45)
-	if sf != "" or not rit.begins_with("famiglie/"):
-		_riq(radice, x + 10, y + h - e2 - 7, e2 + 4, e2 + 4, Color(0.97, 0.94, 0.86), c, 2, 6)
-		_fig(radice, sf if sf != "" else "famiglie/" + x_["f"], x + 12, y + h - e2 - 5, e2, e2, grigio)
+	if rit.begins_with("personaggi/"):
+		# sotto la figura del ruolo, nell'angolo: la faccia di chi gioca (selfie o ritratto), in un cerchio
+		var es := minf(72.0, hh * 0.55)
+		_fig(radice, sf if sf != "" else "famiglie/" + x_["f"], x + 6, y + h - es - 4, es, es, grigio)
 	# a destra: i voti, poi stato e soldi
 	var sw := 112.0
 	var sx := x + w - sw - 6
@@ -1187,7 +1211,7 @@ func _giocatore_chiuso(P: Dictionary, g: int, x: float, y: float, w: float, h: f
 	_riq(radice, x, y, w, h, CARTA if not morto else Color(0.55, 0.52, 0.48), BANANA if pres else c, 3 if pres else 2, 8)
 	_riq(radice, x, y, 8, h, c, c, 0, 4)
 	var e := h - 10
-	_fig(radice, ritratto(g) if not ritratto(g).begins_with("personaggi/") else "famiglie/" + x_["f"], x + 12, y + 5, e, e)
+	_fig(radice, ritratto(g) if not ritratto(g).begins_with("personaggi/") else (selfie(g) if selfie(g) != "" else "famiglie/" + x_["f"]), x + 12, y + 5, e, e)
 	var tx := x + e + 18
 	_et(radice, x_["n"], 18, INCH, tx, y + 3, w - (tx - x) - 30, font_t)
 	var ruoli := []
@@ -1290,6 +1314,18 @@ func _mano(x: float, y: float, w: float) -> void:
 				sporco = true)
 		if su:
 			f.z_index = 2
+			# cosa fa e quando si gioca
+			var q := Dati.quando(str(mano[i]))
+			if q != "":
+				var tw := 420.0
+				var tx := clampf(px - tw / 2.0, x + 6, x + w - tw - 6)
+				var ty := py - 118
+				var r := _riq(radice, tx, ty, tw, 108, Color(0.14, 0.09, 0.06, 0.96), BANANA, 2, 10)
+				r.z_index = 3
+				var l1 := _et(radice, str(Dati.CARTE[mano[i]]["n"]), 20, BANANA, tx + 10, ty + 4, tw - 20, font_t)
+				l1.z_index = 3
+				var l2 := _et(radice, "Quando: " + q, 16, CREMA, tx + 10, ty + 32, tw - 20, font_m, false, true, 72)
+				l2.z_index = 3
 
 ## la striscia in basso: la domanda (o chi stiamo aspettando), i pulsanti, i soldi
 func _basso(P: Dictionary, d: Dictionary, x: float, y: float, w: float, h: float) -> void:
@@ -1906,10 +1942,87 @@ func _selfie(slot: int, v: String) -> void:
 	var im := Image.new()
 	if im.load_jpg_from_buffer(Marshalls.base64_to_raw(f.substr(i + 7))) != OK:
 		return
+	_metti_selfie(slot, im)
+	# con la chiave di Google il selfie si rifà nello stile dei personaggi del gioco
+	if chiave_google != "":
+		_selfie_a_tema(slot, f.substr(i + 7))
+
+## ritaglia il selfie in un cerchio (bordo morbido) e lo usa come ritratto
+func _metti_selfie(slot: int, im: Image) -> void:
+	im.convert(Image.FORMAT_RGBA8)
+	var lato := mini(im.get_width(), im.get_height())
+	im = im.get_region(Rect2i((im.get_width() - lato) / 2, (im.get_height() - lato) / 2, lato, lato))
+	if lato != 256:
+		im.resize(256, 256, Image.INTERPOLATE_BILINEAR)
+	var c := Vector2(127.5, 127.5)
+	for y in 256:
+		for x in 256:
+			var d := Vector2(x, y).distance_to(c)
+			if d > 126.0:
+				im.set_pixel(x, y, Color(0, 0, 0, 0))
+			elif d > 118.0:
+				im.set_pixel(x, y, Color(0.98, 0.83, 0.2))
 	var t := ImageTexture.create_from_image(im)
 	tex["selfie:%d" % slot] = t
 	effetti.tex["selfie:%d" % slot] = t
+	selfie_img[slot] = im
+	_selfie_bandiere()
 	sporco = true
+
+var selfie_img := {}   # slot -> Image
+
+## i selfie sulle bandierine 3D delle famiglie
+func _selfie_bandiere() -> void:
+	if motore == null or m3d == null:
+		return
+	for g in mini(gioc_posti.size(), motore.n()):
+		var sl := int(gioc_posti[g].get("slot", -1))
+		if selfie_img.has(sl):
+			m3d.imposta_selfie(str(motore.G[g]["fam"]), selfie_img[sl])
+
+# ------------------------------------------------------------------ selfie a tema con l'API di Google (Gemini, immagini)
+var chiave_google := ""
+const FILE_CHIAVE := "user://junta_chiave.cfg"
+const PROMPT_SELFIE := "Turn this selfie into a caricature portrait in the style of a satirical 1970s banana republic board game: 3D painted clay figurine look with a big head, exaggerated but recognizable features (keep the same face, hair, glasses and expression), the person dressed as a corrupt politician of a banana republic, warm saturated colors, soft studio light, plain warm beige background. Head and shoulders, centered, square."
+
+func _carica_chiave() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(FILE_CHIAVE) == OK:
+		chiave_google = str(cf.get_value("google", "chiave", ""))
+
+func _salva_chiave(k: String) -> void:
+	chiave_google = k.strip_edges()
+	var cf := ConfigFile.new()
+	cf.set_value("google", "chiave", chiave_google)
+	cf.save(FILE_CHIAVE)
+
+func _selfie_a_tema(slot: int, b64: String) -> void:
+	var h := HTTPRequest.new()
+	add_child(h)
+	var corpo := {"contents": [{"parts": [{"text": PROMPT_SELFIE}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}],
+		"generationConfig": {"responseModalities": ["IMAGE"]}}
+	h.request_completed.connect(func(esito, codice, _intest, dati):
+		h.queue_free()
+		if esito != HTTPRequest.RESULT_SUCCESS or codice != 200:
+			_racconta("", "Il selfie a tema non è riuscito (risposta %d): resta la foto." % codice, "")
+			return
+		var r = JSON.parse_string(dati.get_string_from_utf8())
+		if not (r is Dictionary):
+			return
+		for cand in r.get("candidates", []):
+			for parte in cand.get("content", {}).get("parts", []):
+				var dd = parte.get("inlineData", parte.get("inline_data", null))
+				if dd is Dictionary and dd.has("data"):
+					var raw := Marshalls.base64_to_raw(str(dd["data"]))
+					var im := Image.new()
+					var ok := im.load_png_from_buffer(raw)
+					if ok != OK:
+						ok = im.load_jpg_from_buffer(raw)
+					if ok == OK:
+						_metti_selfie(slot, im)
+					return)
+	var url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=" + chiave_google.uri_encode()
+	h.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(corpo))
 
 func _atto(slot: int, k: String, v: String) -> void:
 	if not posti.has(slot):

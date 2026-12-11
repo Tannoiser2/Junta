@@ -286,6 +286,13 @@ def personaggi(materiale):
     # gli assassini dalle carte italiane (riquadri scelti a mano sulle illustrazioni)
     box = {'ass_psicotico': (200, 130, 412, 470), 'ass_straniero': (238, 92, 416, 548), 'ass_monarchico': (250, 150, 416, 625)}
     for a in ['ass_straniero', 'ass_ministro', 'ass_monarchico', 'ass_paparazzo', 'ass_professionista', 'ass_psicotico', 'ass_scassinatore', 'ass_dilettante']:
+        # gli assassini rifatti tutti nello stesso stile dei personaggi (sorgenti/assassini), se ci sono
+        sorg = os.path.join(os.path.dirname(__file__), '..', 'sorgenti', 'assassini', a + '.jpg')
+        if os.path.exists(sorg):
+            o = _piu_grande(remove(Image.open(sorg).convert('RGB'), session=s))
+            o = o.resize((round(o.width * 420 / o.height), 420), Image.LANCZOS)
+            salva(o, os.path.join(OUT, 'personaggi', a + '.webp'), 88)
+            continue
         im = Image.open(os.path.join(OUT, 'carte', a + '.webp')).convert('RGB')
         w, h = im.size
         c = im.crop(box.get(a, (12, int(h * 0.40), w - 12, h - 14)))

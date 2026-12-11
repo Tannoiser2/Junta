@@ -214,6 +214,18 @@ static func _dentro_di(q: Vector2, pv: PackedVector2Array, m: float) -> bool:
 			return false
 	return true
 
+# ------------------------------------------------------------------ quando si gioca una carta (assets/carte_quando.json, usato anche dal telefono)
+static var _quando := {}
+
+static func quando(c: String) -> String:
+	if _quando.is_empty():
+		var f := FileAccess.open("res://assets/carte_quando.json", FileAccess.READ)
+		if f:
+			_quando = JSON.parse_string(f.get_as_text())
+	if _quando.has(c):
+		return _quando[c]
+	return _quando.get(str(CARTE.get(c, {}).get("k", "")), "")
+
 static func aree_tipo(t: String) -> Array:
 	var r := []
 	for k in AREE:

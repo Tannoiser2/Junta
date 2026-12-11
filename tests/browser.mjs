@@ -89,7 +89,7 @@ while (Date.now() - t0 < DURATA) {
       if (cv && cv._punti && cv._punti.length) {
         const r = cv.getBoundingClientRect();
         const [x, y] = cv._punti[Math.floor(Math.random() * cv._punti.length)];
-        cv.dispatchEvent(new MouseEvent('click', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+        for (const t of ['pointerdown', 'pointerup']) cv.dispatchEvent(new PointerEvent(t, { pointerId: 7, clientX: r.left + x, clientY: r.top + y, bubbles: true }));
         return 'mappa';
       }
       for (const s of ['#proponi:not([disabled])', '#deposita:not([disabled])', '#nodep', '[data-dest]', '[data-opz]', '[data-voto]:not([disabled])']) {
