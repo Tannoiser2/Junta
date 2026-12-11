@@ -65,8 +65,9 @@ window.FR = {
       }
       codice = c;
       const url = base() + 'telefono.html?s=' + c + (q.get('rete') === 'locale' ? '&rete=locale' : '');
-      coda.push({ e: 'stanza', codice: c, url, uid: rete.uid, ripresa });
-      const posto = (k, v) => coda.push({ e: 'posto', s: Number(k), uid: v?.uid || '', nome: v?.name || '' });
+      const casa = base() + 'index.html?s=' + c + (q.get('rete') === 'locale' ? '&rete=locale' : '');
+      coda.push({ e: 'stanza', codice: c, url, casa, uid: rete.uid, ripresa });
+      const posto = (k, v) => coda.push({ e: 'posto', s: Number(k), uid: v?.uid || '', nome: v?.name || '', casa: !!v?.casa });
       stacca.push(rete.onFigli(`${RADICE}/${c}/seats`, {
         aggiunto: posto, cambiato: posto,
         tolto: (k) => coda.push({ e: 'via', s: Number(k) }),
@@ -107,6 +108,39 @@ window.FR = {
       return s;
     } catch (e) { return ''; }
   },
+  // ---- partita online da casa: questo schermo entra come giocatore nella stanza di un altro
+  async entra(c, nome) {
+    try {
+      await pronta();
+      for (const f of stacca) { try { f(); } catch (e) { /* ok */ } }
+      stacca = [];
+      c = String(c || '').toUpperCase();
+      const host = await rete.get(`${RADICE}/${c}/host`);
+      if (!host) { coda.push({ e: 'errore_stanza', msg: 'Stanza non trovata: controlla il codice.' }); return; }
+      codice = c;
+      const attuali = (await rete.get(`${RADICE}/${c}/seats`)) || {};
+      let slot = -1;
+      for (let i = 0; i < 7; i++) if (attuali[i]?.uid === rete.uid) slot = i;
+      if (slot < 0) {
+        for (let i = 0; i < 7 && slot < 0; i++) {
+          if (attuali[i]) continue;
+          try { await rete.set(`${RADICE}/${c}/seats/${i}`, { uid: rete.uid, name: nome, casa: true }); slot = i; } catch (e) { /* preso */ }
+        }
+        rete.set(`${RADICE}/${c}/members/${rete.uid}`, true).catch(() => {});
+      } else {
+        await rete.set(`${RADICE}/${c}/seats/${slot}`, { uid: rete.uid, name: nome, casa: true });
+      }
+      if (slot < 0) { coda.push({ e: 'errore_stanza', msg: 'Il Parlamento è al completo (7 famiglie).' }); return; }
+      coda.push({ e: 'seduto', codice: c, slot, uid: rete.uid });
+      stacca.push(rete.on(`${RADICE}/${c}/game`, (v) => { if (v && v.d) coda.push({ e: 'gioco', d: v.d }); }));
+      stacca.push(rete.on(`${RADICE}/${c}/seats/${slot}`, (v) => { if (!v) coda.push({ e: 'cacciato' }); }));
+    } catch (e) {
+      console.error(e);
+      coda.push({ e: 'errore_stanza', msg: String(e?.message || e) });
+    }
+  },
+  atto(slot, k, v) { if (rete && codice) rete.push(`${RADICE}/${codice}/acts`, { s: slot, k, v }).catch((e) => console.warn(e)); },
+  copia(t) { try { navigator.clipboard.writeText(t); } catch (e) { /* ok */ } },
   salva(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* ok */ } },
   carica(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
 };

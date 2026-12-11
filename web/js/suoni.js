@@ -35,6 +35,28 @@ function rumore(da, durata, vol = 0.3, filtro = 800) {
   src.connect(f); f.connect(g); g.connect(ctx.destination);
   src.start(ctx.currentTime + da);
 }
+// fruscio morbido di carta che scivola (niente colpo secco all'inizio)
+function fruscio(da, durata, vol = 0.07) {
+  if (!ctx) return;
+  const n = Math.floor(ctx.sampleRate * durata);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  const t = ctx.currentTime + da;
+  f.frequency.setValueAtTime(2600, t);
+  f.frequency.linearRampToValueAtTime(1500, t + durata);
+  f.Q.value = 0.8;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + durata * 0.45);
+  g.gain.linearRampToValueAtTime(0, t + durata);
+  src.connect(f); f.connect(g); g.connect(ctx.destination);
+  src.start(t); src.stop(t + durata + 0.05);
+}
 function motore(da, durata) {
   if (!ctx) return;
   const o = ctx.createOscillator();
@@ -55,7 +77,7 @@ const SUONI = {
   cannone: () => { for (let i = 0; i < 3; i++) { rumore(i * 0.3, 0.4, 0.4, 300); rumore(1.0 + i * 0.3, 0.8, 0.35, 600); } },
   spari: () => { for (let i = 0; i < 7; i++) rumore(i * 0.11 + Math.random() * 0.05, 0.12, 0.25, 2500); },
   soldi: () => { for (let i = 0; i < 4; i++) nota(1400 + Math.random() * 600, i * 0.07, 0.08, 'triangle', 0.05); },
-  volo: () => rumore(0, 0.5, 0.12, 1800),
+  volo: () => fruscio(0, 0.7),
   tamburo: () => { for (let i = 0; i < 8; i++) rumore(i * 0.06, 0.08, 0.25, 400); nota(196, 0.5, 0.4, 'square', 0.06); },
   ribelle: () => { nota(220, 0, 0.25, 'sawtooth', 0.08); nota(330, 0.2, 0.4, 'sawtooth', 0.08); },
   tocca: () => nota(660, 0, 0.12, 'triangle'),

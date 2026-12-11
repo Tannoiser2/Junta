@@ -2406,6 +2406,55 @@ func segreto(g: int) -> Dictionary:
 	var x: Dictionary = G[g]
 	return {"mano": x["mano"], "soldi": x["soldi"], "conto": x["conto"], "luogo": x["luogo"]}
 
+# ------------------------------------------------------------------ partita online: la foto del tavolo per chi gioca da casa
+const _NON_IN_FOTO := ["rng", "frena", "finti", "lento", "aperte", "risposte", "_n", "_id_partita"]
+
+## tutto lo stato del tavolo, senza i segreti dei giocatori (mano, soldi, conto, luogo nascosto, mazzi):
+## ogni ospite ci rimette sopra i propri segreti, che gli arrivano a parte
+func foto() -> Dictionary:
+	var d := {}
+	for p in get_property_list():
+		if not (p["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var k: String = p["name"]
+		if k in _NON_IN_FOTO or (k == "storia" and not fine):
+			continue   # la storia dei golpe (pesante) serve solo per il replay finale
+		var v = get(k)
+		if v is Object or v is Callable or v is Signal:
+			continue
+		d[k] = v.duplicate(true) if (v is Array or v is Dictionary) else v
+	var luoghi_visti := (fase == 6 and rivelati) or (fase >= 7 and fase <= 9)
+	for x in d["G"]:
+		var m := []
+		m.resize(x["mano"].size())
+		m.fill("")
+		x["mano"] = m
+		for kk in ["soldi", "conto"]:
+			var a := []
+			a.resize(x[kk].size())
+			a.fill(0)
+			x[kk] = a
+		if not luoghi_visti:
+			x["luogo"] = ""
+		x["fiducia"] = {}
+	for kk in ["mazzo", "aiuti", "scarti"]:
+		var a := []
+		a.resize(d[kk].size())
+		a.fill("" if kk != "aiuti" else 0)
+		d[kk] = a
+	return d
+
+## l'ospite rimette il tavolo come lo vede chi ospita (più i propri segreti)
+func applica_foto(d: Dictionary, io_g := -1, seg := {}) -> void:
+	for k in d:
+		if k in _NON_IN_FOTO:
+			continue
+		set(k, d[k])
+	if io_g >= 0 and io_g < G.size() and not seg.is_empty():
+		for kk in ["mano", "soldi", "conto", "luogo"]:
+			if seg.has(kk):
+				G[io_g][kk] = seg[kk]
+
 # ------------------------------------------------------------------ salvataggio (a inizio round)
 func salva() -> Dictionary:
 	return {"v": 1, "G": G.duplicate(true), "pres": presidente, "uffici": uffici.duplicate(), "mazzo": mazzo.duplicate(), "scarti": scarti.duplicate(),

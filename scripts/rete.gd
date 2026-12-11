@@ -10,6 +10,7 @@ var fr = null
 var codice := ""
 var url := ""
 var uid := ""
+var url_casa := ""   # link per chi gioca da casa (apre il gioco intero)
 
 func _ready() -> void:
 	web = OS.has_feature("web")
@@ -31,7 +32,10 @@ func _process(_d: float) -> void:
 				if e.get("e") == "stanza":
 					codice = e.get("codice", "")
 					url = e.get("url", "")
-				if e.has("uid") and e.get("e") in ["stanza", "pronto"]:
+					url_casa = e.get("casa", "")
+				if e.get("e") == "seduto":
+					codice = e.get("codice", "")
+				if e.has("uid") and e.get("e") in ["stanza", "pronto", "seduto"]:
 					uid = e.get("uid", "")
 				evento.emit(e)
 
@@ -83,3 +87,17 @@ func carica(k: String) -> String:
 		var s = fr.carica(k)
 		return "" if s == null else str(s)
 	return ""
+
+func entra(c: String, nome: String) -> void:
+	if fr:
+		fr.entra(c, nome)
+
+func atto(slot: int, k: String, v: String) -> void:
+	if fr:
+		fr.atto(slot, k, v)
+
+func copia(t: String) -> void:
+	if fr:
+		fr.copia(t)
+	else:
+		DisplayServer.clipboard_set(t)

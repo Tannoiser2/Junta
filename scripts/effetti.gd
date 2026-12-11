@@ -34,7 +34,7 @@ func img(n: String) -> Texture2D:
 
 ## una carta che vola (con un mezzo giro e un arco)
 func vola_carta(nome: String, da: Vector2, a: Vector2, rit := 0.0) -> void:
-	voli.append({"tex": img(nome), "da": da, "a": a, "t": 0.0, "dur": 1.8, "rit": rit, "dim": Vector2(150, 232), "giri": 1.0, "arco": 160.0})
+	voli.append({"tex": img(nome), "da": da, "a": a, "t": 0.0, "dur": 1.8, "rit": rit, "dim": Vector2(150, 232), "giri": 0.0, "arco": 40.0})
 
 ## banconote coperte che passano di mano, una dopo l'altra
 func vola_soldi(quante: int, da: Vector2, a: Vector2, rit0 := 0.0, etichetta := "", resta := false) -> void:

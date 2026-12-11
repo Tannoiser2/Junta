@@ -35,6 +35,7 @@ $GODOT_HEAD_INCLUDE
   <p>Potere, intrighi, denaro e rivoluzioni nella Repubblica delle Banane.<br>Questo è il <b>tavolo</b>: aprilo sulla TV (o sull'iPad collegato alla TV). Ogni giocatore userà il proprio telefono.</p>
   <button id="apri">APRI IL TAVOLO</button>
   <p class="piccolo">Sei un giocatore? <a href="telefono.html">Entra dal telefono</a> con il codice che compare sulla TV.</p>
+  <p class="piccolo">Giochi da casa? Apri il link che ti ha mandato chi ospita la partita: vedrai il tavolo e deciderai da qui.</p>
   <div id="stato"></div>
 </div>
 <script src="js/vendor/qrcode.js"></script>
@@ -51,6 +52,12 @@ GODOT_CONFIG.mainPack = (GODOT_CONFIG.mainPack || 'index.pck') + '?v=' + VERSION
 const engine = new Engine(GODOT_CONFIG);
 const stato = document.getElementById('stato');
 const q = new URLSearchParams(location.search);
+// link «da casa»: si entra nella partita di un altro, il tavolo si vede da qui
+if (q.has('s')) {
+  document.querySelector('#avvio p').innerHTML = 'Partita online, stanza <b>' + q.get('s').toUpperCase().replace(/[^A-Z]/g, '') + '</b>.<br>Vedrai il tavolo e deciderai da questo schermo: computer, tablet o telefono (meglio in orizzontale).';
+  document.getElementById('apri').textContent = 'ENTRA NELLA PARTITA';
+  document.querySelectorAll('#avvio .piccolo').forEach((e) => e.remove());
+}
 
 async function schermoAcceso() {
   try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* ok */ }

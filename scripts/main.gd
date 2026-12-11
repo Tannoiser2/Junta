@@ -75,6 +75,20 @@ var font_m: Font
 var font_h: Font
 var tex := {}
 
+# ---- partita online da casa
+var ospite := false          # questo schermo gioca nella stanza di un altro (da casa)
+var ospite_codice := ""
+var ospite_slot := -1
+var ospite_nome := ""
+var ospite_stato := ""
+var ospite_sala: Array = []
+var ospite_g := -1
+var visto_ev := -1
+var eventi_host: Array = []  # chi ospita: gli ultimi eventi del tavolo, rigiocati da chi è a casa
+var seq_ev := 0
+const SEGNALI_EV := ["registro", "annuncio", "parla", "dadi", "colpo", "incarico", "soldi_mossi", "dichiarazione", "attentato",
+	"fine_attentati", "scena_bilancio", "fucilazione", "bombarda", "battaglia_inizio", "rivela_luoghi", "finita"]
+
 func _ready() -> void:
 	font_t = load("res://assets/font/AlfaSlabOne-Regular.ttf")
 	font_b = load("res://assets/font/SpecialElite-Regular.ttf")
@@ -116,7 +130,17 @@ func _ready() -> void:
 	rete.inizia()
 	_carica_locale()
 	resized.connect(func(): sporco = true)
-	if par.has("sala"):
+	if par.has("s") and not par.has("sala"):
+		# link «da casa»: si entra nella stanza di chi ospita
+		ospite_codice = str(par["s"]).to_upper()
+		ospite_nome = str(par.get("nome", rete.carica("junta_nome")))
+		schermo = "entra"
+		ridisegna()
+		if par.has("entra_subito") and ospite_nome != "":
+			ospite = true
+			ospite_stato = "entro"
+			rete.entra(ospite_codice, ospite_nome)
+	elif par.has("sala"):
 		totale = int(par.get("giocatori", 5))
 		io_schermo = not par.has("solo_ia")
 		apri_sala.call_deferred()
@@ -217,6 +241,8 @@ func ridisegna() -> void:
 			_menu(W, H)
 		"sala":
 			_sala(W, H)
+		"entra":
+			_entra(W, H)
 		"tavolo":
 			_tavolo(W, H)
 		"regole":
@@ -343,6 +369,12 @@ func _menu(W: float, H: float) -> void:
 	var ha_salvataggio := not salvato.is_empty()
 	_btn(radice, "Riprendi la partita salvata" + (" (round %d)" % int(salvato.get("stato", {}).get("round", 0)) if ha_salvataggio else ""), 26, x, y, bw, hb, riprendi, ha_salvataggio)
 	y += hb + 14
+	_btn(radice, "Entra in una partita online (da casa)", 26, x, y, bw, hb, func():
+		ospite_codice = ""
+		ospite_nome = rete.carica("junta_nome")
+		schermo = "entra"
+		ridisegna(), true, LEGNO2)
+	y += hb + 14
 	_btn(radice, "Partita guidata (tutorial)", 26, x, y, bw, hb, func():
 		tutorial = true
 		totale = 5
@@ -416,7 +448,7 @@ func giocatori_sala() -> Array:
 	for s in ks:
 		if l.size() >= MAX:
 			break
-		l.append({"nome": posti[s]["nome"], "tipo": "tel", "slot": s, "uid": posti[s]["uid"]})
+		l.append({"nome": posti[s]["nome"], "tipo": "tel", "slot": s, "uid": posti[s]["uid"], "casa": posti[s].get("casa", false)})
 	while l.size() < maxi(totale, 4):
 		l.append({"nome": "", "tipo": "ia", "slot": -1})
 	for g in l:
@@ -443,6 +475,12 @@ func _sala(W: float, H: float) -> void:
 		radice.add_child(q)
 		_et(radice, "Codice: " + rete.codice, 40, INCH, qx, qy + qw + 10, qw, font_t, true)
 		_et(radice, "Inquadra con il telefono per entrare", 20, INCH, qx, qy + qw + 70, qw, font_b, true)
+		if rete.url_casa != "":
+			# chi gioca da casa apre il gioco intero, con il tavolo, sul suo computer, tablet o telefono
+			_et(radice, "Da casa: manda il link", 20, INCH, qx, qy + qw + 104, qw * 0.55, font_b)
+			_btn(radice, "Copia il link", 18, qx + qw * 0.56, qy + qw + 98, qw * 0.44, 40, func():
+				rete.copia(rete.url_casa)
+				_racconta("Link copiato", rete.url_casa, "annuncio"), true, VERDE)
 	else:
 		_et(radice, "I telefoni si collegano quando il gioco è aperto nel browser (GitHub Pages).\nQui puoi giocare da questo schermo contro i giocatori finti.", 22, INCH, qx, qy + 20, qw, font_b, true, true, qw)
 	var lx := qx + qw + 70
@@ -456,7 +494,7 @@ func _sala(W: float, H: float) -> void:
 		_fig(radice, "famiglie/" + g["fam"], lx + 8, y + 2, rh - 12, rh - 12)
 		_et(radice, g["nome"], 28, INCH, lx + rh + 8, y + (rh - 8) / 2.0 - 20, lw * 0.5, font_t)
 		var tipo := {"schermo": "gioca da questo schermo", "tel": "dal telefono", "ia": "giocatore finto"}
-		_et(radice, tipo[g["tipo"]], 20, LEGNO2, lx + lw * 0.5, y + (rh - 8) / 2.0 - 14, lw * 0.5 - 10, font_b)
+		_et(radice, "da casa (online)" if g.get("casa", false) else tipo[g["tipo"]], 20, LEGNO2, lx + lw * 0.5, y + (rh - 8) / 2.0 - 14, lw * 0.5 - 10, font_b)
 		y += rh
 	var by := H - 230.0
 	_btn(radice, "Meno famiglie", 22, lx, by, 230, 60, func():
@@ -483,6 +521,8 @@ func _aggiorna_sala() -> void:
 	_pubblica_sala()
 
 func _pubblica_sala() -> void:
+	if ospite:
+		return
 	versione += 1
 	var l := []
 	for g in giocatori_sala():
@@ -592,6 +632,8 @@ func _nuovo_motore() -> void:
 		rete.suono("ribelle" if pt == "r" else "si"))
 	motore.finita.connect(_finita)
 	motore.inizio_round.connect(_salva)
+	if not ospite:
+		_registra_eventi()
 	diario = []
 	cronaca = []
 	in_volo = {}
@@ -854,7 +896,12 @@ func rispondi(v) -> void:
 	m2d.evidenzia([])
 	m3d.evidenzia([])
 	rete.suono("carta")
-	motore.rispondi(d["id"], v)
+	if ospite:
+		# la risposta va a chi ospita, come da un telefono
+		motore.aperte.erase(d["id"])
+		rete.atto(ospite_slot, "r", Dati.vela(JSON.stringify({"q": d["id"], "v": v}), rete.uid + ":" + rete.codice))
+	else:
+		motore.rispondi(d["id"], v)
 	var prossima := domanda_attiva()
 	if not prossima.is_empty():
 		_reset_scelte(prossima)
@@ -1812,7 +1859,7 @@ func _passo_replay(d: float) -> void:
 const FILE_SALVA := "user://junta_salvataggio.json"
 
 func _salva() -> void:
-	if motore == null or tutorial:
+	if motore == null or tutorial or ospite:
 		return
 	var d := {"stato": motore.salva(), "posti": gioc_posti, "codice": rete.codice}
 	var s := JSON.stringify(d)
@@ -1824,6 +1871,8 @@ func _salva() -> void:
 			f.store_string(s)
 
 func _cancella_salvataggio() -> void:
+	if ospite:
+		return
 	salvato = {}
 	rete.salva_remoto("")
 	rete.salva("junta_salvataggio", "")
@@ -1846,7 +1895,7 @@ var versione_pubblicata := -1
 
 func _pubblica() -> void:
 	versione_pubblicata = versione
-	if not rete.web or motore == null:
+	if not rete.web or motore == null or ospite:
 		return
 	var P := motore.pubblico()
 	var seg := {}
@@ -1865,7 +1914,24 @@ func _pubblica() -> void:
 	var ult := []
 	for r in diario.slice(maxi(0, diario.size() - 8)):
 		ult.append(r[0])
-	rete.stato({"v": versione, "fase": "gioco", "P": P, "seg": seg, "slot": slot, "log": ult, "fine": classifica if schermo == "fine" else []})
+	var st := {"v": versione, "fase": "gioco", "P": P, "seg": seg, "slot": slot, "log": ult, "fine": classifica if schermo == "fine" else []}
+	if _ci_sono_ospiti():
+		# per chi gioca da casa: il tavolo intero (senza i segreti), chi sta pensando e gli ultimi eventi da rigiocare
+		var pend := {}
+		for g in motore.n():
+			var l := []
+			for x in motore.domande_di(g):
+				l.append({"tipo": x.get("tipo", ""), "uff": x.get("uff", "")})
+			if not l.is_empty():
+				pend[str(g)] = l
+		var gp := []
+		for x in gioc_posti:
+			gp.append({"tipo": x["tipo"], "slot": x.get("slot", -1), "nome": x.get("nome", "")})
+		st["F"] = JSON.from_native(motore.foto())
+		st["E"] = eventi_host
+		st["pend"] = pend
+		st["gp"] = gp
+	rete.stato(st)
 
 func _evento(e: Dictionary) -> void:
 	match e.get("e", ""):
@@ -1885,7 +1951,7 @@ func _evento(e: Dictionary) -> void:
 			var s := int(e.get("s", -1))
 			if s < 0 or str(e.get("uid", "")) == "":
 				return
-			posti[s] = {"uid": str(e["uid"]), "nome": str(e.get("nome", "?")).substr(0, 14)}
+			posti[s] = {"uid": str(e["uid"]), "nome": str(e.get("nome", "?")).substr(0, 14), "casa": bool(e.get("casa", false))}
 			if schermo == "sala":
 				totale = maxi(totale, _umani())
 				_pubblica_sala()
@@ -1907,6 +1973,23 @@ func _evento(e: Dictionary) -> void:
 				sporco = true
 		"atto":
 			_atto(int(e.get("s", -1)), str(e.get("k", "")), str(e.get("v", "")))
+		"seduto":
+			ospite_slot = int(e.get("slot", -1))
+			ospite_stato = "seduto"
+			rete.salva("junta_nome", ospite_nome)
+			sporco = true
+		"errore_stanza":
+			ospite_stato = "errore:" + str(e.get("msg", ""))
+			sporco = true
+		"cacciato":
+			if ospite:
+				ospite_stato = "errore:Chi ospita ti ha tolto dal tavolo."
+				ospite_slot = -1
+				schermo = "entra"
+				sporco = true
+		"gioco":
+			if ospite:
+				_gioco_ospite(str(e.get("d", "")))
 
 ## i numeri che arrivano dal telefono sono float (JSON): quelli interi tornano int
 func _normalizza(v):
@@ -2051,3 +2134,207 @@ func _atto(slot: int, k: String, v: String) -> void:
 	elif k == "dona":
 		motore.regala(g, int(d.get("a", -1)), int(d.get("q", 0)))
 	versione += 1
+
+
+# ================================================================== partita online da casa
+func _ci_sono_ospiti() -> bool:
+	for k in posti:
+		if posti[k].get("casa", false):
+			return true
+	return false
+
+## chi ospita: ogni evento del tavolo finisce in una piccola coda che chi gioca da casa rigioca uguale
+func _registra_eventi() -> void:
+	eventi_host = []
+	for sg in motore.get_signal_list():
+		var nome: String = sg["name"]
+		if not SEGNALI_EV.has(nome):
+			continue
+		var n: int = sg["args"].size()
+		var f: Callable
+		match n:
+			0: f = func(): _rec(nome, [])
+			1: f = func(a): _rec(nome, [a])
+			2: f = func(a, b): _rec(nome, [a, b])
+			3: f = func(a, b, c): _rec(nome, [a, b, c])
+			4: f = func(a, b, c, d): _rec(nome, [a, b, c, d])
+			5: f = func(a, b, c, d, e): _rec(nome, [a, b, c, d, e])
+			6: f = func(a, b, c, d, e, f6): _rec(nome, [a, b, c, d, e, f6])
+			7: f = func(a, b, c, d, e, f6, g7): _rec(nome, [a, b, c, d, e, f6, g7])
+			_: continue
+		motore.connect(nome, f)
+
+func _rec(nome: String, args: Array) -> void:
+	seq_ev += 1
+	eventi_host.append({"n": seq_ev, "s": nome, "a": JSON.from_native(args)})
+	if eventi_host.size() > 24:
+		eventi_host.pop_front()
+	versione += 1
+
+## lo schermo per entrare nella partita di un altro
+func _entra(W: float, H: float) -> void:
+	var m := img("mappa_piccola")
+	var sf := TextureRect.new()
+	sf.texture = m
+	sf.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sf.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	sf.modulate = Color(0.4, 0.36, 0.32)
+	radice.add_child(sf)
+	sf.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bw := minf(640.0, W * 0.9)
+	var x := (W - bw) / 2.0
+	var y := H * 0.08
+	_titolo(radice, "Partita online", int(minf(64.0, W / 12.0)), 0, y, W)
+	y += minf(64.0, W / 12.0) * 1.4
+	_et(radice, "Giochi da casa: vedi il tavolo qui e decidi qui. La partita la tiene aperta chi ospita.", 20, CREMA, x, y, bw, font_b, true, true, 60)
+	y += 76
+	if ospite_stato == "seduto" or ospite_stato == "attesa":
+		_riq(radice, x, y, bw, 70 + 54 * maxi(1, ospite_sala.size()), CREMA, BANANA, 3, 12)
+		_et(radice, "Sei al tavolo, stanza " + rete.codice + ". Aspetta che chi ospita inizi la partita.", 22, INCH, x + 16, y + 14, bw - 32, font_b, false, true, 50)
+		var yy := y + 64
+		for g in ospite_sala:
+			_fig(radice, "famiglie/" + str(g.get("f", "sigaro")), x + 16, yy, 46, 46)
+			var chi := str(g.get("n", ""))
+			if int(g.get("s", -9)) == ospite_slot:
+				chi += "  (tu)"
+			_et(radice, chi, 22, INCH, x + 72, yy + 8, bw - 90, font_m)
+			yy += 54
+		return
+	if not rete.web:
+		_et(radice, "La partita online funziona nel browser (GitHub Pages).", 22, INCH, x, y, bw, font_b, true)
+	var le_c := LineEdit.new()
+	le_c.placeholder_text = "Codice della stanza (4 lettere)"
+	le_c.text = ospite_codice
+	le_c.max_length = 4
+	le_c.position = Vector2(x, y)
+	le_c.size = Vector2(bw, 60)
+	le_c.add_theme_font_size_override("font_size", 28)
+	le_c.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	radice.add_child(le_c)
+	y += 74
+	var le_n := LineEdit.new()
+	le_n.placeholder_text = "Il tuo nome"
+	le_n.text = ospite_nome
+	le_n.max_length = 14
+	le_n.position = Vector2(x, y)
+	le_n.size = Vector2(bw, 60)
+	le_n.add_theme_font_size_override("font_size", 28)
+	le_n.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	radice.add_child(le_n)
+	y += 80
+	if ospite_stato.begins_with("errore:"):
+		_et(radice, ospite_stato.substr(7), 22, Color(1, 0.6, 0.5), x, y, bw, font_b, true)
+		y += 40
+	elif ospite_stato == "entro":
+		_et(radice, "Mi collego...", 22, CREMA, x, y, bw, font_b, true)
+		y += 40
+	var vai := func():
+		ospite_codice = le_c.text.strip_edges().to_upper()
+		ospite_nome = le_n.text.strip_edges()
+		if ospite_codice.length() != 4 or ospite_nome == "":
+			ospite_stato = "errore:Scrivi il codice della stanza e il tuo nome."
+			ridisegna()
+			return
+		ospite = true
+		ospite_stato = "entro"
+		visto_ev = -1
+		rete.entra(ospite_codice, ospite_nome)
+		ridisegna()
+	_btn(radice, "ENTRA AL TAVOLO", 30, x, y, bw, 76, vai, rete.web and ospite_stato != "entro", ROSSO, font_t)
+	y += 92
+	_btn(radice, "Menu", 22, x, y, 200, 56, func():
+		ospite = false
+		ospite_stato = ""
+		schermo = "menu"
+		ridisegna())
+
+## arriva lo stato della stanza: chi è a casa rimette il tavolo come lo vede chi ospita
+func _gioco_ospite(testo: String) -> void:
+	var d = JSON.parse_string(testo)
+	if not (d is Dictionary):
+		return
+	if str(d.get("fase", "")) == "sala":
+		ospite_sala = d.get("g", [])
+		if schermo != "tavolo" and ospite_stato == "seduto":
+			sporco = true
+		return
+	if not d.has("F"):
+		return
+	# il mio posto al tavolo
+	var io_g := -1
+	var slots: Dictionary = d.get("slot", {})
+	for k in slots:
+		if int(slots[k]) == ospite_slot:
+			io_g = int(k)
+	var seg := {}
+	if io_g >= 0 and d.get("seg", {}).has(str(io_g)):
+		var x = JSON.parse_string(Dati.svela(str(d["seg"][str(io_g)]), rete.uid + ":" + rete.codice))
+		if x is Dictionary:
+			seg = _normalizza(x)
+	var primo := motore == null
+	if primo:
+		_nuovo_motore()
+		schermo = "tavolo"
+	ospite_g = io_g
+	var foto = JSON.to_native(d["F"])
+	if not (foto is Dictionary):
+		return
+	motore.applica_foto(foto, io_g, seg)
+	# i posti: io gioco da questo schermo, gli altri sono «lontani»
+	gioc_posti = []
+	for x in d.get("gp", []):
+		var t := str(x.get("tipo", "ia"))
+		if t == "schermo":
+			t = "lontano"
+		gioc_posti.append({"tipo": t, "slot": int(x.get("slot", -1)), "nome": str(x.get("nome", ""))})
+	if io_g >= 0 and io_g < gioc_posti.size():
+		gioc_posti[io_g]["tipo"] = "schermo"
+	# le domande aperte: le mie vere, degli altri solo «sta pensando»
+	motore.aperte = {}
+	var mie := []
+	for q in seg.get("dom", []):
+		if q is Dictionary:
+			motore.aperte[int(q["id"])] = q
+			mie.append(q)
+	var finto := -1
+	var pend: Dictionary = d.get("pend", {})
+	for k in pend:
+		if int(k) == io_g:
+			continue
+		for q in pend[k]:
+			motore.aperte[finto] = {"id": finto, "g": int(k), "tipo": str(q.get("tipo", "")), "uff": str(q.get("uff", ""))}
+			finto -= 1
+	var prima := domanda_attiva() if not domande_schermo.is_empty() else {}
+	var nuove := []
+	for q in mie:
+		var gia := false
+		for v in domande_schermo:
+			if int(v["id"]) == int(q["id"]):
+				gia = true
+		if not gia:
+			nuove.append(q)
+	domande_schermo = domande_schermo.filter(func(v): return motore.aperte.has(v["id"]))
+	domande_schermo.append_array(nuove)
+	var ora := domanda_attiva()
+	if not ora.is_empty() and (prima.is_empty() or int(prima["id"]) != int(ora["id"])):
+		_reset_scelte(ora)
+		rete.suono("turno")
+		if par.has("autotu"):
+			_auto_rispondi(io_g, ora)
+	# gli eventi del tavolo (scene, dadi, carte che volano...) rigiocati qui
+	var ev: Array = d.get("E", [])
+	if visto_ev < 0:
+		for e in ev:
+			visto_ev = maxi(visto_ev, int(e["n"]))
+		visto_ev = maxi(visto_ev, 0)
+	else:
+		for e in ev:
+			if int(e["n"]) <= visto_ev:
+				continue
+			visto_ev = int(e["n"])
+			var a = JSON.to_native(e["a"])
+			if a is Array:
+				motore.callv("emit_signal", [str(e["s"])] + a)
+	motore.cambiato.emit()
+	sporco = true
