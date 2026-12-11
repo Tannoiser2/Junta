@@ -55,3 +55,5 @@ input { font-family: 'Macchina', monospace; font-size: 24px; width: 100%; paddin
 .grande img { max-width: 92vw; max-height: 86vh; border-radius: 12px; }
 .attesa { animation: pulsa 1.4s infinite; }
 @keyframes pulsa { 50% { opacity: .55; } }
+.mappina { display: block; width: 100%; border-radius: 10px; border: 2px solid var(--banana); margin: 6px 0; touch-action: manipulation; background: #2a1a10; }
+.nota { font-family: 'Oswald', sans-serif; font-size: 15px; color: #d8c9a8; text-align: center; }

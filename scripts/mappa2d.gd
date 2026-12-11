@@ -69,13 +69,13 @@ func _process(d: float) -> void:
 		var dest: Vector2 = _bersagli.get(id, vis[id])
 		var v: Vector2 = vis[id]
 		if v.distance_to(dest) > 1.0:
-			vis[id] = v.lerp(dest, min(1.0, d * 3.5))
+			vis[id] = v.lerp(dest, min(1.0, d * 2.2))
 			muove = true
 	for l in lampi:
 		l[1] += d
 	lampi = lampi.filter(func(l): return l[1] < 1.2)
 	for e in scene:
-		e["t"] += d
+		e["t"] += d * 0.68   # più lente: si deve vedere bene l'aereo che passa
 	scene = scene.filter(func(e): return e["t"] < 3.6)
 	var golpe: bool = int(P.get("fg", -1)) >= 0
 	if muove or not lampi.is_empty() or not evid.is_empty() or not scene.is_empty() or golpe:

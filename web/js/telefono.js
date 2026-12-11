@@ -205,6 +205,7 @@ function domanda(d) {
   else if (d.tipo === 'bilancio') h += bilancioUI(d);
   else if (d.tipo === 'banca') h += bancaUI(d);
   else if (d.tipo === 'dest') h += destUI(d);
+  else if (puntiMappa(d).length) h += mappaUI(d);
   else h += opzioniUI(d);
   return h + '</div>';
 }
@@ -299,9 +300,109 @@ function destUI(d) {
     h += `<div class="passo"><span><img src="${img('pedine/' + t)}" style="width:34px;vertical-align:middle"> ${destN[t]}/${d.unita[t]}</span>
       <button data-dn="${t}" data-d="-1">-</button><span class="n">${destN[t]}</span><button data-dn="${t}" data-d="1">+</button></div>`;
   }
+  if (puntiMappa(d).length) return h + mappaUI(d);
   h += '<div class="bottoni">';
   d.opz.forEach((o, i) => { h += `<button data-dest="${i}">${esc(o.t)}</button>`; });
   return h + '</div>';
+}
+
+// ------------------------------------------------------------------ la porzione di mappa: si tocca l'area di arrivo
+const MAPPA_LARGA = 3861;   // le coordinate delle aree sono in pixel della mappa originale
+let mappaImg = null;
+function areaDi(o) {
+  const A = window.AREE || {};
+  if (o.area && A[o.area]) return String(o.area);
+  if (A[String(o.v)]) return String(o.v);
+  return '';
+}
+function puntiMappa(d) {
+  if (!d.mappa || !d.opz) return [];
+  const p = d.opz.map((o, i) => ({ i, a: areaDi(o) })).filter((x) => x.a);
+  // se più scelte stanno nella stessa area (es. bersagli diversi) servono i pulsanti
+  if (new Set(p.map((x) => x.a)).size !== p.length) return [];
+  return p;
+}
+function mappaUI(d) {
+  let h = '<canvas id="mappina" class="mappina"></canvas><div class="nota">Tocca l\'area evidenziata in giallo</div>';
+  // le scelte che non sono aree (per esempio «nessuno») restano pulsanti
+  const altre = d.opz.map((o, i) => ({ o, i })).filter((x) => !areaDi(x.o));
+  if (altre.length) {
+    h += '<div class="bottoni">';
+    altre.forEach((x) => { h += `<button data-${d.tipo === 'dest' ? 'dest' : 'opz'}="${x.i}">${esc(x.o.t)}</button>`; });
+    h += '</div>';
+  }
+  return h;
+}
+function disegnaMappina(d) {
+  const cv = document.getElementById('mappina');
+  if (!cv) return;
+  const A = window.AREE || {};
+  const punti = puntiMappa(d);
+  const centro = A[d.da] ? d.da : (A[d.area] ? d.area : '');
+  // il riquadro: l'unità da spostare al centro, abbastanza largo da contenere tutte le destinazioni
+  const xs = punti.map((p) => A[p.a].x);
+  const ys = punti.map((p) => A[p.a].y);
+  let cx; let cy;
+  if (centro) { cx = A[centro].x; cy = A[centro].y; } else { cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (Math.min(...ys) + Math.max(...ys)) / 2; }
+  let mezzoL = 520; let mezzoA = 380;
+  for (let k = 0; k < xs.length; k++) { mezzoL = Math.max(mezzoL, Math.abs(xs[k] - cx) + 240); mezzoA = Math.max(mezzoA, Math.abs(ys[k] - cy) + 200); }
+  const w = cv.clientWidth || 340;
+  const h = Math.round(w * 0.8);
+  const rap = w / h;
+  if (mezzoL / mezzoA < rap) mezzoL = mezzoA * rap; else mezzoA = mezzoL / rap;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cv.style.height = h + 'px';
+  // senza uscire dalla mappa
+  mezzoL = Math.min(mezzoL, 3861 / 2); mezzoA = Math.min(mezzoA, 2599 / 2);
+  if (mezzoL / mezzoA < rap) mezzoA = mezzoL / rap; else mezzoL = mezzoA * rap;
+  cx = Math.max(mezzoL, Math.min(3861 - mezzoL, cx)); cy = Math.max(mezzoA, Math.min(2599 - mezzoA, cy));
+  const x0 = cx - mezzoL; const y0 = cy - mezzoA;
+  const sc = w / (2 * mezzoL);
+  const verso = (x, y) => [(x - x0) * sc, (y - y0) * sc];
+  const g = cv.getContext('2d');
+  const disegnaTutto = () => {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#2a1a10'; g.fillRect(0, 0, w, h);
+    if (mappaImg && mappaImg.complete) {
+      const k = mappaImg.naturalWidth / MAPPA_LARGA; g.drawImage(mappaImg, x0 * k, y0 * k, 2 * mezzoL * k, 2 * mezzoA * k, 0, 0, w, h);
+    }
+    g.font = '600 13px Oswald, sans-serif'; g.textAlign = 'center';
+    if (centro) {
+      const [px, py] = verso(A[centro].x, A[centro].y);
+      g.lineWidth = 4; g.strokeStyle = '#c0261a'; g.beginPath(); g.arc(px, py, 24, 0, 7); g.stroke();
+      g.fillStyle = '#c0261a'; g.fillRect(px - 30, py + 26, 60, 18); g.fillStyle = '#fff'; g.fillText('DA QUI', px, py + 40);
+    }
+    for (const p of punti) {
+      const [px, py] = verso(A[p.a].x, A[p.a].y);
+      g.lineWidth = 4; g.strokeStyle = '#f9d33a'; g.fillStyle = 'rgba(249,211,58,.35)';
+      g.beginPath(); g.arc(px, py, 20, 0, 7); g.fill(); g.stroke();
+      const nome = A[p.a].n.length > 20 ? A[p.a].n.slice(0, 19) + '.' : A[p.a].n;
+      const tw = g.measureText(nome).width + 10;
+      const lx = Math.max(tw / 2 + 2, Math.min(w - tw / 2 - 2, px));
+      const ly = py < 50 ? py + 42 : py - 28;
+      g.fillStyle = 'rgba(30,20,12,.85)'; g.fillRect(lx - tw / 2, ly - 14, tw, 18);
+      g.fillStyle = '#f9d33a'; g.fillText(nome, lx, ly);
+    }
+  };
+  if (!mappaImg) { mappaImg = new Image(); mappaImg.src = img('mappa'); }
+  if (mappaImg.complete) disegnaTutto(); else mappaImg.onload = () => disegnaTutto();
+  disegnaTutto();
+  cv._punti = punti.map((p) => verso(A[p.a].x, A[p.a].y));
+  cv.onclick = (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = e.clientX - r.left; const my = e.clientY - r.top;
+    let meglio = null; let dist = 44;
+    for (const p of punti) {
+      const [px, py] = verso(A[p.a].x, A[p.a].y);
+      const dd = Math.hypot(px - mx, py - my);
+      if (dd < dist) { dist = dd; meglio = p; }
+    }
+    if (!meglio) return;
+    const o = d.opz[meglio.i];
+    if (d.tipo === 'dest') rispondi(d, { a: String(o.v), n: destN });
+    else rispondi(d, o.v);
+  };
 }
 function rispondi(d, v) {
   if (inviate[d.id]) return;
@@ -317,6 +418,7 @@ function disegna() {
   if (slot < 0) { schermataNome(); return; }
   if (S.fase === 'sala') { sala(); return; }
   if (S.fase !== 'gioco' || !S.P) { app.innerHTML = `${testata()}<div class="box centro">La TV è nel menu.</div>`; return; }
+  if (!mappaImg) { mappaImg = new Image(); mappaImg.src = img('mappa'); }   // pronta per quando si muovono le truppe
   io = -1;
   for (const k of Object.keys(S.slot || {})) if (Number(S.slot[k]) === slot) io = Number(k);
   if (io < 0) { app.innerHTML = `${testata()}<div class="box centro">Questa partita è già iniziata senza di te: guarda la TV!</div>`; return; }
@@ -349,6 +451,7 @@ function collega(d) {
   const dona = document.getElementById('dona');
   if (dona) dona.onclick = () => { if (regala.a >= 0) { atto('dona', { a: regala.a, q: regala.q }); suona('si'); regala.a = -1; disegna(); } };
   if (!d) return;
+  disegnaMappina(d);
   $('[data-opz]').forEach((e) => { e.onclick = () => rispondi(d, d.opz[Number(e.dataset.opz)].v); });
   $('[data-fonte]').forEach((e) => { e.onclick = () => { const v = e.dataset.fonte; selFonti = selFonti.includes(v) ? selFonti.filter((x) => x !== v) : [...selFonti, v]; suona('tocca'); disegna(); }; });
   $('[data-evento]').forEach((e) => { e.onclick = () => { selEvento = selEvento === e.dataset.evento ? '' : e.dataset.evento; disegna(); }; });

@@ -32,7 +32,7 @@ await tv.setViewportSize({ width: 1920, height: 1080 });
 tv.setDefaultTimeout(180000);
 tv.on('console', (m) => { if (m.type() === 'error') errori.push('TV: ' + m.text()); });
 tv.on('pageerror', (e) => errori.push('TV pageerror: ' + e.message));
-await tv.goto(`http://localhost:8766/index.html?rete=locale&subito&noschermo&sala=1&solo_ia=1&giocatori=5&parti=${NT}&attesa=0.2`);
+await tv.goto(`http://localhost:8766/index.html?rete=locale&subito&noschermo&sala=1&solo_ia=1&giocatori=5&parti=${NT}&attesa=0.2${process.env.EXTRA || ''}`);
 let codice = '';
 for (let i = 0; i < 240 && !codice; i++) {
   await tv.waitForTimeout(1000);
@@ -68,15 +68,28 @@ await tel[0].screenshot({ path: `${out}/tel_inizio.png`, fullPage: true });
 const t0 = Date.now();
 let foto = 0;
 let risposte = 0;
+let fotoMappa = 0;
 while (Date.now() - t0 < DURATA) {
   for (let i = 0; i < tel.length; i++) {
     const p = tel[i];
+    if (fotoMappa < 3 && await p.$('#mappina')) {
+      await p.waitForTimeout(400);
+      await p.screenshot({ path: `${out}/mappa_${fotoMappa}.png`, fullPage: true });
+      fotoMappa++;
+    }
     const fatto = await p.evaluate(() => {
       const voto = [...document.querySelectorAll('[data-fonte]')];
       if (voto.length) {
         if (!document.querySelector('[data-fonte].sel') || false) { voto.forEach((e) => e.click()); return 'fonti'; }
         const b = document.querySelector('[data-voto]:not([disabled])');
         if (b) { b.click(); return 'voto'; }
+      }
+      const cv = document.getElementById('mappina');
+      if (cv && cv._punti && cv._punti.length) {
+        const r = cv.getBoundingClientRect();
+        const [x, y] = cv._punti[Math.floor(Math.random() * cv._punti.length)];
+        cv.dispatchEvent(new MouseEvent('click', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+        return 'mappa';
       }
       for (const s of ['#proponi:not([disabled])', '#deposita:not([disabled])', '#nodep', '[data-dest]', '[data-opz]', '[data-voto]:not([disabled])']) {
         const e = document.querySelector(s);

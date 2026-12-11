@@ -47,6 +47,11 @@ var tutor_visti := {}
 var classifica: Array = []
 var replay := {}
 var gioc_posti: Array = []   # g -> {tipo: ia|schermo|tel, slot, uid}
+var cronaca: Array = []      # quello che succede, un riquadro alla volta in alto: {tit, txt, tipo, t, dur}
+var in_volo := {}            # "g:ufficio" -> secondi: la carta sta ancora volando, nel pannello non c'è ancora
+var rett_uff := {}           # ufficio -> riquadro della carta nella fila in basso (fase 2)
+var mano_su := -1            # carta della mano sollevata dal mouse
+var diario_aperto := false
 
 var radice: Control
 var effetti: Effetti
@@ -141,10 +146,20 @@ func _process(d: float) -> void:
 		if fumetti[g][1] <= 0:
 			fumetti.erase(g)
 			sporco = true
-	if not annunci.is_empty():
-		annunci[0][2] -= d
-		if annunci[0][2] <= 0:
-			annunci.pop_front()
+	if not cronaca.is_empty():
+		var c: Dictionary = cronaca[0]
+		if c["t"] == 0.0:
+			sporco = true
+		c["t"] += d
+		# se si accumulano troppe cose, il racconto accelera
+		var dur: float = c["dur"] * (0.55 if cronaca.size() > 5 else 1.0)
+		if c["t"] >= dur:
+			cronaca.pop_front()
+			sporco = true
+	for k in in_volo.keys():
+		in_volo[k] -= d
+		if in_volo[k] <= 0:
+			in_volo.erase(k)
 			sporco = true
 	if not replay.is_empty():
 		_passo_replay(d)
@@ -461,15 +476,14 @@ func _nuovo_motore() -> void:
 	add_child(ia)
 	ia.attesa = float(par.get("attesa", 0.9 if tutorial else 0.6))
 	ia.chi_gioca = func(g): return g < gioc_posti.size() and gioc_posti[g]["tipo"] == "ia"
-	ia.in_pausa = func(): return tutor_testo != ""
+	ia.in_pausa = func(): return tutor_testo != "" or cronaca.size() > 1 or effetti.occupato()
+	motore.lento = float(par.get("lento", 1.35))
+	motore.frena = func(): return cronaca.size() > 1 or effetti.occupato()
 	ia.collega(motore)
 	motore.domanda.connect(_domanda)
 	motore.registro.connect(_registro)
 	motore.annuncio.connect(func(t, s):
-		annunci.append([t, s, 2.6])
-		if annunci.size() > 3:
-			annunci.pop_front()
-		sporco = true)
+		_racconta(t, s, "annuncio"))
 	motore.parla.connect(func(g, t):
 		fumetti[g] = [t, 5.0]
 		sporco = true)
@@ -493,8 +507,28 @@ func _nuovo_motore() -> void:
 		rete.suono("aereo" if arma == "aereo" else "cannone"))
 	motore.battaglia_inizio.connect(func(_a): rete.suono("spari"))
 	motore.incarico.connect(func(g, u):
-		effetti.vola_carta("ruoli/" + u, _punto(motore.presidente), _punto(g))
+		# la carta parte dalla fila degli incarichi in basso e arriva nel pannello del giocatore
+		var da: Vector2 = rett_uff[u].get_center() if rett_uff.has(u) else _punto(motore.presidente)
+		effetti.vola_carta("ruoli/" + u, da, _punto(g))
+		in_volo["%d:%s" % [g, u]] = 1.9
 		rete.suono("volo"))
+	motore.attentato.connect(func(g, v, c, l, lv, esito):
+		effetti.zona = rett_mappa
+		effetti.attentato({"luogo": l, "vittima": ritratto(v), "vnome": motore.nome(v), "presente": l == lv,
+			"sicario": "personaggi/" + ("ministro" if c == "squadra" else c), "snome": motore.nome(g), "esito": esito})
+		rete.suono("spari" if esito in ["ucciso", "rivolta"] else "tocca"))
+	motore.rivela_luoghi.connect(func():
+		var righe := []
+		for l in Dati.LUOGHI:
+			var gente := []
+			var nomi := []
+			for h in motore.n():
+				if motore.attivo(h) and motore.G[h]["luogo"] == l:
+					gente.append(ritratto(h))
+					nomi.append(motore.nome(h))
+			righe.append([l, gente, nomi])
+		effetti.zona = rett_mappa
+		effetti.mostra_luoghi(righe))
 	motore.soldi_mossi.connect(_soldi_mossi)
 	motore.dichiarazione.connect(func(g, pt):
 		effetti.dichiara(g, pt)
@@ -502,6 +536,8 @@ func _nuovo_motore() -> void:
 	motore.finita.connect(_finita)
 	motore.inizio_round.connect(_salva)
 	diario = []
+	cronaca = []
+	in_volo = {}
 	domande_schermo = []
 	tutor_visti = {}
 
@@ -601,6 +637,19 @@ func _prova_effetti() -> void:
 	await get_tree().create_timer(2.4).timeout
 	motore.incarico.emit(3, "ministro")
 	motore.soldi_mossi.emit(1, 4, [1, 2, 3, 1, 2])
+	if par.has("prova_scene"):
+		await get_tree().create_timer(2.5).timeout
+		motore.uffici["generale2"] = 2
+		motore.G[0]["luogo"] = "amante"
+		motore.G[2]["luogo"] = "amante"
+		motore.G[3]["luogo"] = "casa"
+		motore.G[4]["luogo"] = "qg"
+		motore.G[1]["luogo"] = "nightclub"
+		motore.rivela_luoghi.emit()
+		await get_tree().create_timer(5.0).timeout
+		motore.attentato.emit(4, 2, "ass_straniero", "amante", "amante", "ucciso")
+		await get_tree().create_timer(5.0).timeout
+		motore.attentato.emit(1, 3, "squadra", "banca", "casa", "mancato")
 
 ## prova: si salta subito a un Golpe (per controllare effetti e animazioni)
 func _prova_golpe() -> void:
@@ -675,7 +724,32 @@ func _registro(t: String, tipo: String) -> void:
 	diario.append([t, tipo])
 	if diario.size() > 200:
 		diario.pop_front()
+	_racconta("", t, tipo)
+
+## mette in coda un fatto da raccontare nel riquadro in alto (il tempo dipende da quanto è lungo)
+func _racconta(tit: String, txt: String, tipo: String) -> void:
+	if txt == "" and tit == "":
+		return
+	var dur := clampf(1.6 + (tit.length() + txt.length()) * 0.035, 2.2, 5.0)
+	cronaca.append({"tit": tit, "txt": txt, "tipo": tipo, "t": 0.0, "dur": dur})
+	if cronaca.size() > 14:
+		cronaca.pop_front()
 	sporco = true
+
+## il personaggio che rappresenta un giocatore: quello del suo incarico più importante (scontornato dalle carte)
+func ritratto(g: int) -> String:
+	if motore == null or g < 0:
+		return ""
+	if g == motore.presidente:
+		return "personaggi/presidente"
+	var rib: bool = motore.G[g]["ribelle"]
+	var uf := motore.uffici_di(g)
+	for u in ["ministro", "ammiraglio", "aviazione", "generale1", "generale2", "generale3"]:
+		if uf.has(u):
+			return "personaggi/" + u + ("_ribelle" if rib else "")
+	if g == motore.leader and motore.fase_golpe >= 0:
+		return "personaggi/primo_ribelle"
+	return "famiglie/" + motore.G[g]["fam"]
 
 func _area_cliccata(a: String) -> void:
 	var d := domanda_attiva()
@@ -696,19 +770,17 @@ func _tavolo(W: float, H: float) -> void:
 		return
 	var P := motore.pubblico()
 	var top := 66.0
-	var col := clampf(W * 0.155, 240.0, 310.0)
-	var basso := clampf(H * 0.27, 230.0, 320.0)
-	if not domanda_attiva().is_empty():
-		basso = clampf(H * 0.4, 300.0, 470.0)
-	# mappa al centro
+	var col := clampf(W * 0.25, 300.0, 480.0)
+	var basso := 104.0
+	var d := domanda_attiva()
+	# mappa a destra, sotto la barra delle fasi e sopra la striscia dei pulsanti
 	var mappa: Control = m3d if tre_d else m2d
 	radice.add_child(mappa)
 	mappa.position = Vector2(col, top)
-	mappa.size = Vector2(W - 2 * col, H - top - basso)
+	mappa.size = Vector2(W - col, H - top - basso)
 	rett_mappa = Rect2(mappa.position, mappa.size)
 	effetti.zona = rett_mappa
 	mappa.aggiorna(P)
-	var d := domanda_attiva()
 	var aree_ev := []
 	if not d.is_empty() and d.get("mappa", false):
 		for o in d["opz"]:
@@ -717,39 +789,65 @@ func _tavolo(W: float, H: float) -> void:
 				aree_ev.append(a)
 	mappa.evidenzia(aree_ev)
 	_barra(P, W, top)
-	# giocatori: metà a sinistra, metà a destra
-	var n := motore.n()
-	var sx := (n + 1) / 2
-	var hp := (H - top - 8) / float(maxi(sx, n - sx))
-	for g in n:
-		var lato := 0 if g < sx else 1
-		var i := g if g < sx else g - sx
-		var x := 4.0 if lato == 0 else W - col + 4
-		var nh := sx if lato == 0 else n - sx
-		hp = (H - top - 8) / float(maxi(nh, 3))
-		_giocatore(P, g, x, top + 4 + i * hp, col - 8, hp - 6)
-	# in basso: diario e domanda
-	_basso(P, col, H - basso, W - 2 * col, basso)
-	_annunci(col, top, W - 2 * col)
+	# i personaggi uno sopra l'altro a sinistra, per primo il Presidente
+	var ordine := []
+	var pres := int(P["pres"])
+	if pres >= 0:
+		ordine = motore.ordine_da(pres)
+	else:
+		ordine = range(motore.n())
+	var n := ordine.size()
+	var hp := (H - top - 6) / float(maxi(n, 4))
+	rett_g = {}
+	for i in n:
+		_giocatore(P, int(ordine[i]), 4, top + 4 + i * hp, col - 8, hp - 5)
+	# fase 2: gli incarichi ancora da assegnare in fila in fondo alla mappa
+	_fila_uffici(P)
+	var tav := _serve_tavoletta(d)
+	if not tav and io() >= 0 and motore.fase < 10:
+		_mano(col, H - basso, W - col)
+	_basso(P, d, col, H - basso, W - col, basso)
+	if tav:
+		var th := minf(rett_mappa.size.y * 0.62, 480.0)
+		_tavoletta(d, col + 16, H - basso - th - 8, W - col - 32, th)
+	_cronaca_box()
+	if diario_aperto:
+		_diario_box()
 	if tutor_testo != "":
-		_tutor(col, top, W - 2 * col, H - top - basso)
+		_tutor(col, top, W - col, H - top - basso)
+
+## le domande che hanno bisogno di spazio (carte da scegliere, voti, bilancio, banca) aprono un pannello sopra la mappa
+func _serve_tavoletta(d: Dictionary) -> bool:
+	if d.is_empty():
+		return false
+	if d["tipo"] in ["voto", "elezione", "bilancio", "sfiducia", "banca"]:
+		return true
+	if d["tipo"] == "dest":
+		return false
+	for o in d.get("opz", []):
+		if o.has("img"):
+			return true
+	return false
 
 func _barra(P: Dictionary, W: float, h: float) -> void:
 	_riq(radice, 0, 0, W, h, Color(0.12, 0.08, 0.05), BANANA.darkened(0.4), 0, 0)
 	_et(radice, "JUNTA", 34, BANANA, 14, 10, 170, font_t)
 	var fasi := ["Carte", "Incarichi", "Aiuti", "Bilancio", "Località", "Assassinii", "Banca", "Golpe", "Fine"]
 	var x := 190.0
-	var w := (W - 190 - 420) / 9.0
+	var w := (W - 190 - 540) / 9.0
 	_et(radice, "Round %d" % int(P["r"]), 22, CREMA, x, 2, 140, font_m)
 	for i in 9:
 		var att := int(P["fase"]) == i + 1
 		_riq(radice, x + i * w + 2, 28, w - 4, 32, BANANA if att else Color(0.25, 0.18, 0.12), BANANA.darkened(0.3), 1, 6)
-		_et(radice, "%d. %s" % [i + 1, fasi[i]], 17 if w > 120 else 15, INCH if att else CREMA, x + i * w + 4, 32, w - 8, font_m, true)
+		_et(radice, ("%d. %s" % [i + 1, fasi[i]]) if w > 96 else str(i + 1), 17 if w > 120 else 15, INCH if att else CREMA, x + i * w + 4, 32, w - 8, font_m, true)
 	if int(P["fase"]) == 0:
 		_et(radice, "Elezione del primo Presidente", 22, BANANA, x + 160, 2, 500, font_m)
 	var fg := int(P.get("fg", -1))
 	if fg >= 0:
 		_et(radice, "GOLPE: " + ("fase di ribellione" if fg == 0 else ("fase %d di 6" % fg if fg <= 6 else "scelta della fazione")), 22, Color(1, 0.4, 0.3), x + 160, 2, 520, font_m)
+	_btn(radice, "Diario", 20, W - 530, 12, 110, 44, func():
+		diario_aperto = not diario_aperto
+		sporco = true, true, ROSSO if diario_aperto else LEGNO2)
 	_btn(radice, "3D" if not tre_d else "2D", 20, W - 410, 12, 80, 44, func():
 		tre_d = not tre_d
 		sporco = true)
@@ -763,6 +861,7 @@ func _barra(P: Dictionary, W: float, h: float) -> void:
 		schermo = "menu"
 		ridisegna())
 
+## un personaggio: il ritratto scontornato a sinistra, nome e stato, soldi, incarichi e influenze in miniatura
 func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -> void:
 	var x_: Dictionary = P["g"][g]
 	rett_g[g] = Rect2(x, y, w, h)
@@ -771,14 +870,24 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	var fondo := CARTA if not morto else Color(0.55, 0.52, 0.48)
 	var pres := int(P["pres"]) == g
 	_riq(radice, x, y, w, h, fondo, BANANA if pres else c, 4 if pres else 3, 10)
-	_riq(radice, x, y, 10, h, c, c, 0, 4)
-	var e := minf(62.0, h * 0.34)
-	_fig(radice, "famiglie/" + x_["f"], x + 14, y + 6, e, e, Color(0.5, 0.5, 0.5) if morto else Color.WHITE)
-	var tipo := ""
-	if g < gioc_posti.size():
-		tipo = {"schermo": "schermo", "tel": "telefono", "ia": "finto"}.get(gioc_posti[g]["tipo"], "")
-	var spazio_luogo := 56.0 if str(x_["l"]) != "" else 0.0
-	_et(radice, x_["n"], 22 if w > 280 else 19, INCH, x + e + 20, y + 6, w - e - 28 - spazio_luogo, font_t)
+	_riq(radice, x, y, 9, h, c, c, 0, 4)
+	# ritratto
+	var pw := minf(h * 0.82, w * 0.27)
+	var rit := ritratto(g)
+	var grigio := Color(0.45, 0.45, 0.45) if morto else Color.WHITE
+	if rit.begins_with("famiglie/"):
+		var e := minf(pw, h - 12)
+		_fig(radice, rit, x + 12 + (pw - e) / 2.0, y + (h - e) / 2.0, e, e, grigio)
+	else:
+		var f := _fig(radice, rit, x + 11, y + 4, pw, h - 6, grigio)
+		f.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		# lo stemma di famiglia, piccolo, nell'angolo del ritratto
+		var e2 := minf(34.0, h * 0.28)
+		_fig(radice, "famiglie/" + x_["f"], x + 12, y + h - e2 - 4, e2, e2, grigio)
+	var tx := x + pw + 18
+	var tw := w - (tx - x) - 8
+	var spazio_luogo := 50.0 if str(x_["l"]) != "" else 0.0
+	_et(radice, x_["n"], 21 if h > 110 else 18, INCH, tx, y + 4, tw - spazio_luogo, font_t)
 	var stato := []
 	if pres:
 		stato.append("PRESIDENTE")
@@ -788,24 +897,26 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 		stato.append("ESILIO")
 	if x_["r"]:
 		stato.append("RIBELLE")
+	var tipo := ""
+	if g < gioc_posti.size():
+		tipo = {"schermo": "schermo", "tel": "telefono", "ia": "finto"}.get(gioc_posti[g]["tipo"], "")
 	var sub: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "") + " - " + tipo
-	_et(radice, sub if stato.is_empty() else " ".join(stato), 17, ROSSO if not stato.is_empty() else LEGNO2, x + e + 20, y + 36, w - e - 28, font_m)
-	# soldi: banconote coperte in tasca e nel conto
-	var yy := y + e + 12
-	_et(radice, "Tasca: %d banc." % int(x_["sb"]), 18, INCH, x + 14, yy, w * 0.5, font_m)
-	_et(radice, "Svizzera: %d banc." % int(x_["cb"]), 18, VERDE, x + w * 0.5, yy, w * 0.5 - 8, font_m)
-	yy += 26
-	# incarichi e influenze in miniatura
-	var ch := minf(h - (yy - y) - 26, 160.0)
-	if ch > 30:
+	var riga2 := (" ".join(stato) + "  ") if not stato.is_empty() else (sub + "  ")
+	_et(radice, riga2 + "tasca %d - Svizzera %d" % [int(x_["sb"]), int(x_["cb"])], 15, ROSSO if not stato.is_empty() else LEGNO2, tx, y + 30, tw - spazio_luogo, font_m)
+	# incarichi e influenze in miniatura (quelli ancora in volo non ci sono ancora)
+	var yy := y + 54
+	var ch := minf(h - (yy - y) - 6, 150.0)
+	if ch > 26:
 		var cw := ch * 0.65
-		var xx := x + 12
+		var xx := tx
 		var uff: Array = x_["u"].duplicate()
 		if pres:
 			uff.push_front("presidente")
-		if int(P["pres"]) == g and P.get("cug", "") != "" and not uff.has(P["cug"]):
+		if pres and P.get("cug", "") != "" and not uff.has(P["cug"]):
 			uff.append(P["cug"])
 		for u in uff:
+			if in_volo.has("%d:%s" % [g, u]):
+				continue
 			if xx + cw > x + w - 4:
 				break
 			_fig(radice, "ruoli/" + u + ("_ribelle" if x_["r"] and u != "presidente" else ""), xx, yy, cw, ch)
@@ -815,117 +926,226 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 				break
 			_fig(radice, "carte/" + cid, xx, yy, cw, ch)
 			xx += cw + 3
-		_et(radice, "carte in mano: %d" % int(x_["mano"]), 15, LEGNO2, x + w - 150, y + h - 22, 140, font_m)
+		if int(x_["mano"]) > 0 and xx + 70 < x + w:
+			_et(radice, "%d carte\nin mano" % int(x_["mano"]), 14, LEGNO2, xx + 4, yy + ch - 40, 80, font_m, false, true, 40)
 	# località rivelata
 	if str(x_["l"]) != "":
-		var l := str(x_["l"])
-		_fig(radice, "luoghi/" + l, x + w - 52, y + 6, 44, 62)
+		_fig(radice, "luoghi/" + str(x_["l"]), x + w - 46, y + 5, 40, 58)
+	# fumetto: sulla mappa, accanto al personaggio
 	if fumetti.has(g):
-		var fw := minf(w - 20, 300.0)
-		var fy := y + h - 70
-		_riq(radice, x + 10, fy, fw, 62, Color(1, 1, 0.96), INCH, 2, 14)
-		_et(radice, "«" + str(fumetti[g][0]) + "»", 17, INCH, x + 16, fy + 4, fw - 12, font_h, false, true, 56)
+		var fw := minf(rett_mappa.size.x * 0.4, 340.0)
+		var fy := clampf(y + 6, rett_mappa.position.y + 4, rett_mappa.end.y - 70)
+		_riq(radice, x + w + 10, fy, fw, 62, Color(1, 1, 0.96), INCH, 2, 14)
+		_et(radice, "«" + str(fumetti[g][0]) + "»", 17, INCH, x + w + 16, fy + 4, fw - 12, font_h, false, true, 56)
 	# chi deve ancora rispondere
 	if not motore.domande_di(g).is_empty():
-		_riq(radice, x + w - 18, y + h - 18, 12, 12, BANANA, INCH, 1, 6)
+		_riq(radice, x + w - 20, y + h - 20, 14, 14, BANANA, INCH, 1, 7)
 
-func _basso(P: Dictionary, x: float, y: float, w: float, h: float) -> void:
-	_riq(radice, x, y, w, h, Color(0.14, 0.09, 0.06), BANANA.darkened(0.45), 2, 0)
+## fase 2: le carte degli incarichi in fila in fondo alla mappa; quando il Presidente ne assegna una, vola via
+func _fila_uffici(P: Dictionary) -> void:
+	rett_uff = {}
+	if int(P["fase"]) != 2:
+		return
+	var presi := []
+	for x_ in P["g"]:
+		presi.append_array(x_["u"])
+	if P.get("cug", "") != "":
+		presi.append(P["cug"])
+	var liberi := []
+	for u in Dati.UFFICI:
+		if not presi.has(u):
+			liberi.append(u)
+	if liberi.is_empty():
+		return
+	var ch := minf(rett_mappa.size.y * 0.3, 210.0)
+	var cw := ch * 0.65
+	var tot := Dati.UFFICI.size() * (cw + 10) - 10
+	var x0 := rett_mappa.position.x + (rett_mappa.size.x - tot) / 2.0
+	var y0 := rett_mappa.end.y - ch - 10
 	var d := domanda_attiva()
-	var dw := w * (0.32 if not d.is_empty() else 0.62)
-	# diario
-	var righe := int((h - 40) / 24.0)
-	_et(radice, "Diario", 20, BANANA, x + 10, y + 4, 200, font_t)
-	var dy := y + 32
-	var ult := diario.slice(maxi(0, diario.size() - righe))
-	for r in ult:
-		var col := CREMA
-		match r[1]:
-			"morte":
-				col = Color(1, 0.45, 0.4)
-			"golpe", "fuoco":
-				col = Color(1, 0.65, 0.4)
-			"presidente":
-				col = BANANA
-			"voto", "bilancio":
-				col = Color(0.75, 0.9, 1.0)
-			"carta":
-				col = Color(0.85, 0.8, 1.0)
-		_et(radice, r[0], 17, col, x + 10, dy, dw - 20, font_m)
-		dy += 24
+	for i in Dati.UFFICI.size():
+		var u: String = Dati.UFFICI[i]
+		var r := Rect2(x0 + i * (cw + 10), y0, cw, ch)
+		rett_uff[u] = r
+		if not liberi.has(u):
+			continue
+		var f := _fig(radice, "ruoli/" + u, r.position.x, r.position.y, cw, ch)
+		# quella che il Presidente sta assegnando si alza un po'
+		if (not d.is_empty() and str(d.get("uff", "")) == u) or _uff_in_scelta() == u:
+			f.position.y -= 24
+			_riq(radice, r.position.x - 3, r.position.y - 27, cw + 6, ch + 6, Color(0, 0, 0, 0), BANANA, 3, 6).mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _uff_in_scelta() -> String:
+	if motore == null or motore.presidente < 0:
+		return ""
+	for x in motore.domande_di(motore.presidente):
+		if x.get("tipo", "") == "ufficio":
+			return str(x.get("uff", ""))
+	return ""
+
+## la mano di chi gioca da questo schermo, a ventaglio in basso a destra
+func _mano(x: float, y: float, w: float) -> void:
+	var g := io()
+	var s := motore.segreto(g)
+	var mano: Array = s["mano"]
+	if mano.is_empty():
+		return
+	var nn := mano.size()
+	var ch := minf(rett_mappa.size.y * 0.42, 260.0)
+	var cw := ch * 0.65
+	var passo := minf(cw * 0.62, (w * 0.45) / maxf(1, nn))
+	var cx := x + w - 40 - cw / 2.0 - (nn - 1) * passo / 2.0
+	var ang_tot := deg_to_rad(minf(8.0 * (nn - 1), 40.0))
+	for i in nn:
+		var k := 0.0 if nn == 1 else float(i) / (nn - 1) - 0.5
+		var su := i == mano_su
+		var px := cx + (i - (nn - 1) / 2.0) * passo
+		var py := y - ch * 0.62 + absf(k) * absf(k) * 60.0 - (ch * 0.38 if su else 0.0)
+		var f := _fig(radice, "carte/" + str(mano[i]), px - cw / 2.0, py, cw, ch)
+		f.pivot_offset = Vector2(cw / 2.0, ch)
+		f.rotation = 0.0 if su else k * ang_tot
+		f.mouse_filter = Control.MOUSE_FILTER_STOP
+		var idx := i
+		f.mouse_entered.connect(func():
+			if mano_su != idx:
+				mano_su = idx
+				sporco = true)
+		f.mouse_exited.connect(func():
+			if mano_su == idx:
+				mano_su = -1
+				sporco = true)
+		if su:
+			f.z_index = 2
+
+## la striscia in basso: la domanda (o chi stiamo aspettando), i pulsanti, i soldi
+func _basso(P: Dictionary, d: Dictionary, x: float, y: float, w: float, h: float) -> void:
+	_riq(radice, x, y, w, h, Color(0.14, 0.09, 0.06), BANANA.darkened(0.45), 2, 0)
+	var me := io()
+	var soldi_w := 0.0
+	if me >= 0 and motore.fase < 10:
+		var s := motore.segreto(me)
+		soldi_w = 200.0
+		_et(radice, "Tasca: %d mil.\nSvizzera: %d mil." % [Dati.somma(s["soldi"]), Dati.somma(s["conto"])], 18, BANANA, x + w - soldi_w, y + 18, soldi_w - 10, font_m, false, true, 60)
+	var aw := w - soldi_w - 20
 	if d.is_empty():
-		# dadi e attese
-		var ax := x + dw + 10
-		var aw := w - dw - 20
-		var me := io()
-		if me >= 0 and motore.fase < 10:
-			# la mia mano (gioco da questo schermo): a destra
-			var mw := aw * 0.55
-			var s := motore.segreto(me)
-			_et(radice, "La tua mano - tasca %d mil., Svizzera %d mil." % [Dati.somma(s["soldi"]), Dati.somma(s["conto"])], 18, BANANA, ax + aw - mw, y + 4, mw, font_m)
-			var ch := h - 44
-			var cw := minf(ch * 0.65, mw / maxf(1, s["mano"].size()) - 6)
-			var xx := ax + aw - mw
-			for c in s["mano"]:
-				_fig(radice, "carte/" + c, xx, y + 34, cw, cw / 0.65)
-				xx += cw + 6
-			aw -= mw + 10
-		_et(radice, "In attesa di:", 20, BANANA, ax, y + 4, aw, font_t)
 		var att := []
 		for g in motore.n():
 			if not motore.domande_di(g).is_empty():
 				att.append(motore.nome(g))
-		_et(radice, ", ".join(att) if not att.is_empty() else "...", 20, CREMA, ax, y + 34, aw, font_m, false, true, 60)
+		var tw := aw * 0.55
+		_et(radice, "In attesa di: " + (", ".join(att) if not att.is_empty() else "..."), 20, CREMA, x + 12, y + 10, tw, font_m, false, true, h - 20)
 		if not ultimi_dadi.is_empty():
-			_et(radice, "Dadi %s%s:" % [dadi_cosa, (" di " + motore.nome(dadi_chi)) if dadi_chi >= 0 else ""], 18, BANANA, ax, y + 100, aw, font_m)
-			var dx := ax
-			var dy2 := y + 128
+			var dx := x + 20 + tw
+			_et(radice, "Dadi %s%s" % [dadi_cosa, (" di " + motore.nome(dadi_chi)) if dadi_chi >= 0 else ""], 16, BANANA, dx, y + 6, aw - tw - 10, font_m)
 			for v in ultimi_dadi:
-				_dado(dx, dy2, 44, int(v))
-				dx += 50
-				if dx > ax + aw - 50:
-					dx = ax
-					dy2 += 50
+				if dx > x + aw - 46:
+					break
+				_dado(dx, y + 36, 46, int(v))
+				dx += 52
 		return
-	_domanda_ui(d, x + dw + 6, y + 4, w - dw - 12, h - 8)
+	# la domanda: testo a sinistra, pulsanti a destra
+	var tw2 := aw * 0.36
+	_et(radice, str(d.get("t", "")), 19, BANANA, x + 12, y + 8, tw2, font_m, false, true, h - 14)
+	var bx := x + 22 + tw2
+	var bw_tot := aw - tw2 - 14
+	if _serve_tavoletta(d):
+		_et(radice, "Scegli nel pannello qui sopra.", 18, CREMA, bx, y + 36, bw_tot, font_m)
+		return
+	if d["tipo"] == "dest":
+		_ui_dest(d, bx, y + 6, bw_tot, h - 12)
+		return
+	var o: Array = d.get("opz", [])
+	var mappa := bool(d.get("mappa", false))
+	if mappa and o.size() > 6:
+		_et(radice, "Tocca un'area evidenziata sulla mappa.", 19, CREMA, bx, y + 14, bw_tot, font_m)
+		# resta solo l'eventuale «no»
+		var no := o.filter(func(z): return not Dati.AREE.has(str(z.get("area", z["v"]))))
+		var xx := bx
+		for z in no:
+			var v = z["v"]
+			_btn(radice, str(z["t"]), 17, xx, y + 50, 240, 44, func(): rispondi(v))
+			xx += 250
+		return
+	var nb := o.size()
+	var righe := 1 if nb * 150 <= bw_tot else 2
+	var per_riga := ceili(nb / float(righe))
+	var bh := (h - 12 - (righe - 1) * 6) / righe
+	var bw := (bw_tot - (per_riga - 1) * 8) / per_riga
+	for i in nb:
+		var z: Dictionary = o[i]
+		var v = z["v"]
+		_btn(radice, str(z["t"]), 18 if bw > 170 else 15, bx + (i % per_riga) * (bw + 8), y + 6 + (i / per_riga) * (bh + 6), bw, bh, func(): rispondi(v))
+
+## il pannello sopra la mappa per le scelte con le carte, i voti, il bilancio e la banca
+func _tavoletta(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
+	_riq(radice, x, y, w, h, Color(0.16, 0.1, 0.06, 0.95), BANANA.darkened(0.3), 3, 12)
+	var x0 := x + 14
+	var y0 := y + 12
+	var w0 := w - 28
+	var h0 := h - 24
+	match d["tipo"]:
+		"voto", "elezione", "bilancio", "sfiducia":
+			if d.has("fonti"):
+				_ui_voto(d, x0, y0, w0, h0)
+			else:
+				_ui_bilancio(d, x0, y0, w0, h0)
+		"banca":
+			_ui_banca(d, x0, y0, w0, h0)
+		_:
+			_ui_opzioni(d, x0, y0, w0, h0)
 
 func _dado(x: float, y: float, s: float, v: int) -> void:
 	_riq(radice, x, y, s, s, Color(0.97, 0.95, 0.9) if v != 6 else Color(0.85, 0.15, 0.1), INCH, 2, 8)
 	_et(radice, str(v), int(s * 0.62), INCH if v != 6 else CREMA, x, y + s * 0.08, s, font_t, true)
 
-func _annunci(x: float, y: float, w: float) -> void:
-	if annunci.is_empty() or effetti.sfilata_attiva:
+## il riquadro in alto sulla mappa che racconta quello che sta succedendo, una cosa alla volta
+func _cronaca_box() -> void:
+	if cronaca.is_empty() or effetti.sfilata_attiva:
 		return
-	var a: Array = annunci[0]
-	var bw := minf(w - 40, 820.0)
-	var bx := x + (w - bw) / 2.0
-	_riq(radice, bx, y + 14, bw, 108, Color(0.97, 0.95, 0.88, 0.96), ROSSO, 4, 6)
-	_et(radice, a[0], 40, ROSSO, bx, y + 22, bw, font_t, true)
-	_et(radice, a[1], 22, INCH, bx + 10, y + 78, bw - 20, font_b, true)
+	var c: Dictionary = cronaca[0]
+	var z := rett_mappa
+	var bw := minf(z.size.x - 40, 900.0)
+	var bx := z.position.x + (z.size.x - bw) / 2.0
+	var by := z.position.y + 12
+	var tit: String = c["tit"]
+	var col := INCH
+	var bordo := LEGNO2
+	match str(c["tipo"]):
+		"morte", "attentato":
+			bordo = ROSSO
+		"golpe", "fuoco":
+			bordo = Color(0.85, 0.4, 0.1)
+		"presidente", "annuncio":
+			bordo = BANANA.darkened(0.2)
+		"voto", "bilancio":
+			bordo = Color(0.25, 0.4, 0.65)
+		"ufficio":
+			bordo = VERDE
+	var px := 22 if tit == "" else 20
+	var righe := ceili(font_b.get_string_size(str(c["txt"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px).x / (bw - 40))
+	var bh := (54.0 if tit != "" else 14.0) + maxi(1, righe) * px * 1.35 + 10
+	_riq(radice, bx, by, bw, bh, Color(0.97, 0.95, 0.88, 0.97), bordo, 4, 8)
+	var yy := by + 8
+	if tit != "":
+		_et(radice, tit, 32, ROSSO, bx + 14, yy, bw - 28, font_t, true)
+		yy += 46
+	_et(radice, str(c["txt"]), px, col, bx + 16, yy, bw - 32, font_b, true, true, bh - (yy - by) - 6)
+	if cronaca.size() > 1:
+		_et(radice, "+%d" % (cronaca.size() - 1), 15, LEGNO2, bx + bw - 44, by + bh - 24, 36, font_m)
 
-# ------------------------------------------------------------------ domande per chi gioca da questo schermo
-func _domanda_ui(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
-	var g := io()
-	var testo: String = d.get("t", "")
-	_et(radice, testo, 21, BANANA, x, y, w, font_m, false, true, 52)
-	var y0 := y + 50
-	var hh := h - 54
-	match d["tipo"]:
-		"voto", "elezione", "bilancio", "sfiducia":
-			if d.has("fonti"):
-				_ui_voto(d, x, y0, w, hh)
-			else:
-				_ui_bilancio(d, x, y0, w, hh)
-		"banca":
-			_ui_banca(d, x, y0, w, hh)
-		"dest":
-			_ui_dest(d, x, y0, w, hh)
-		_:
-			_ui_opzioni(d, x, y0, w, hh)
-	# la mia mano (piccola) per sapere cosa ho
-	if g >= 0:
-		var s := motore.segreto(g)
-		_et(radice, "Tasca: %d mil. (%d banc.) - Svizzera: %d mil." % [Dati.somma(s["soldi"]), s["soldi"].size(), Dati.somma(s["conto"])], 16, CREMA, x, y + h - 20, w, font_m)
+func _diario_box() -> void:
+	var z := rett_mappa
+	var bw := minf(z.size.x - 40, 760.0)
+	var bx := z.position.x + z.size.x - bw - 16
+	var bh := z.size.y - 150
+	var by := z.position.y + 136
+	_riq(radice, bx, by, bw, bh, Color(0.12, 0.08, 0.05, 0.94), BANANA.darkened(0.4), 2, 10)
+	_et(radice, "Diario", 22, BANANA, bx + 14, by + 6, 200, font_t)
+	var righe := int((bh - 50) / 24.0)
+	var dy := by + 40
+	for r in diario.slice(maxi(0, diario.size() - righe)):
+		_et(radice, r[0], 16, CREMA, bx + 14, dy, bw - 28, font_m)
+		dy += 24
 
 func _ui_opzioni(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 	var o: Array = d.get("opz", [])
@@ -1091,28 +1311,30 @@ func _ui_banca(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
 		_btn(radice, "Preleva 3", 18, x + 680, by, 150, 56, func(): rispondi({"dep": [], "prel": 3}))
 
 func _ui_dest(d: Dictionary, x: float, y: float, w: float, h: float) -> void:
+	# quante unità partono (di ogni tipo), poi si tocca l'area di arrivo sulla mappa
 	var conta: Dictionary = d.get("unita", {})
 	var xx := x
 	for t in conta:
 		var q := int(dest_n.get(t, conta[t]))
-		_fig(radice, "pedine/" + t, xx, y, 56, 56)
-		_btn(radice, "-", 20, xx + 60, y + 6, 40, 44, func():
+		_fig(radice, "pedine/" + t, xx, y + 8, 56, 56)
+		_btn(radice, "-", 20, xx + 60, y + 14, 40, 44, func():
 			dest_n[t] = maxi(0, int(dest_n.get(t, conta[t])) - 1)
 			sporco = true, q > 0)
-		_et(radice, "%d/%d" % [q, int(conta[t])], 20, BANANA, xx + 102, y + 14, 60, font_m, true)
-		_btn(radice, "+", 20, xx + 164, y + 6, 40, 44, func():
+		_et(radice, "%d/%d" % [q, int(conta[t])], 20, BANANA, xx + 102, y + 22, 60, font_m, true)
+		_btn(radice, "+", 20, xx + 164, y + 14, 40, 44, func():
 			dest_n[t] = mini(int(conta[t]), int(dest_n.get(t, conta[t])) + 1)
 			sporco = true, q < int(conta[t]))
 		xx += 220
-		if xx > x + w - 220:
+		if xx > x + w - 440:
 			break
-	_et(radice, "Tocca l'area sulla mappa oppure:", 16, CREMA, x, y + 62, w, font_m)
-	var o: Array = d["opz"]
-	var per_riga := maxi(1, int(w / 220.0))
-	var bw := (w - (per_riga - 1) * 6) / per_riga
-	for i in o.size():
-		var a := str(o[i]["v"])
-		_btn(radice, o[i]["t"], 16, x + (i % per_riga) * (bw + 6), y + 88 + (i / per_riga) * 48, bw, 44, func(): rispondi({"a": a, "n": dest_n}))
+	_et(radice, "Poi tocca sulla mappa l'area di arrivo (evidenziata).", 18, CREMA, xx + 10, y + 10, x + w - xx - 10, font_m, false, true, h - 20)
+	# le scelte che non sono aree (per esempio restare fermi)
+	var no: Array = d["opz"].filter(func(z): return not Dati.AREE.has(str(z["v"])))
+	var bx := xx + 10
+	for z in no:
+		var a := str(z["v"])
+		_btn(radice, z["t"], 16, bx, y + h - 46, 200, 42, func(): rispondi({"a": a, "n": dest_n}))
+		bx += 210
 
 func _tutor(x: float, y: float, w: float, h: float) -> void:
 	var bw := minf(w - 60, 760.0)

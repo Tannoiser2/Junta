@@ -182,7 +182,7 @@ Un esiliato può comunque vincere: conta il conto svizzero. Promesse e tradiment
 
 ## Giocare con TV e telefoni
 
-La TV (o il monitor) è il tavolo: mappa 2D o 3D, giocatori, fasi, diario. Ogni giocatore entra dal suo telefono inquadrando il QR code: sul telefono vede la sua mano, i suoi soldi, il conto e risponde alle domande del gioco toccando le carte.
+La TV (o il monitor) è il tavolo: a sinistra i personaggi uno sopra l'altro (primo il Presidente), a destra la mappa 2D o 3D; un riquadro in alto racconta quello che succede, un passo alla volta (il diario completo si apre col pulsante Diario). Ogni giocatore entra dal suo telefono inquadrando il QR code: sul telefono vede la sua mano, i suoi soldi, il conto e risponde alle domande del gioco toccando le carte; per muovere le truppe vede la porzione di mappa intorno all'unità e tocca l'area di arrivo.
 
 Si può giocare anche online: i telefoni possono essere ovunque, la stanza vive su Firebase. Le partite si salvano a ogni inizio round e si riprendono dal menu.
 

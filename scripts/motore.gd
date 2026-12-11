@@ -47,6 +47,9 @@ var sbarcati := false
 var attacchi_aerei := 3
 var fine := false
 var finti := false           # true nelle simulazioni (niente pause)
+var lento := 1.0             # moltiplica tutte le pause (lo schermo lo alza per rendere leggibile la partita)
+var frena: Callable          # se restituisce true, le pause si allungano finché lo schermo non ha finito di mostrare
+signal attentato(g: int, vittima: int, carta: String, luogo: String, luogo_vero: String, esito: String)
 var opz := {}
 var storia: Array = []       # mosse e combattimenti per il replay finale dei golpe
 var ultimo_budget := {}
@@ -345,7 +348,12 @@ func lancia(chi := -1, cosa := "") -> int:
 func pausa(s: float) -> void:
 	if finti or s <= 0:
 		return
-	await get_tree().create_timer(s).timeout
+	await get_tree().create_timer(s * lento).timeout
+	# lo schermo può chiedere di aspettare che finisca di raccontare (animazioni, riquadro in alto)
+	var t := 0.0
+	while frena.is_valid() and frena.call() and t < 8.0:
+		await get_tree().create_timer(0.15).timeout
+		t += 0.15
 
 # ================================================================== PARTITA
 func gioca() -> void:
@@ -966,7 +974,7 @@ func assegna_uffici() -> void:
 		nota("%s nomina %s %s." % [nome(p), nome(g), Dati.NOMI_UFFICI[u]], "ufficio")
 		incarico.emit(g, u)
 		cambiato.emit()
-		await pausa(0.7)
+		await pausa(1.9)
 	# esiliati: il cugino prende uno degli uffici vacanti
 	await pausa(0.3)
 
@@ -1248,7 +1256,7 @@ func assassinii() -> void:
 	rivelati = true
 	cambiato.emit()
 	rivela_luoghi.emit()
-	await pausa(1.5)
+	await pausa(4.5)
 	var morto_presidente := false
 	for x in dich:
 		var g: int = x["g"]
@@ -1262,63 +1270,72 @@ func assassinii() -> void:
 			squadra_banca = false
 			banca_sicura_fino = round_n + 1
 		var riesce := false
+		var esito := ""
 		match c:
 			"ass_scassinatore":
 				if G[vit]["luogo"] != "casa":
 					var prima := soldi(vit)
+					await _scena(x, "svaligiata")
 					if prima > 0:
 						paga(vit, mini(2, prima), g)
 					nota("Lo scassinatore di %s svaligia la casa vuota di %s: %d milioni." % [nome(g), nome(vit), mini(2, prima)], "attentato")
 				else:
+					await _scena(x, "fuga")
 					nota("Lo scassinatore di %s trova %s in casa e scappa." % [nome(g), nome(vit)], "attentato")
-				await pausa(0.8)
 				continue
 			"ass_paparazzo":
 				if preso:
 					var s := soldi(vit)
+					await _scena(x, "ricatto")
 					soldi_mossi.emit(vit, g, G[vit]["soldi"].duplicate())
 					for b in G[vit]["soldi"]:
 						G[g]["soldi"].append(b)
 					G[vit]["soldi"] = []
 					nota("Il paparazzo di %s sorprende %s dall'amante: ricatto da %d milioni!" % [nome(g), nome(vit), s], "attentato")
-					annuncio.emit("Ricatto!", "%s paga %d milioni a %s" % [nome(vit), s, nome(g)])
+					cambiato.emit()
 				else:
+					await _scena(x, "mancato")
 					nota("Il paparazzo di %s non trova %s dall'amante." % [nome(g), nome(vit)], "attentato")
-				await pausa(0.8)
 				continue
 			"ass_dilettante":
 				if preso:
 					riesce = lancia(g, "Assassino dilettante") >= 4
+					if not riesce:
+						esito = "sbagliato"
 			"ass_psicotico":
 				var d := lancia(g, "Assassino psicotico")
 				if d <= 3:
 					riesce = preso
 				elif d <= 5:
+					await _scena(x, "suicida")
 					nota("L'assassino psicotico di %s si suicida. Non succede nulla." % nome(g), "attentato")
 					continue
 				else:
 					var d2 := lancia(g, "Assassino psicotico")
 					if d2 >= 4 and G[g]["vivo"]:
+						await _scena(x, "rivolta")
 						nota("L'assassino psicotico si rivolta contro %s!" % nome(g), "attentato")
 						await uccidi(g, -1)
 						if g == presidente:
 							morto_presidente = true
 					else:
+						await _scena(x, "se ne va")
 						nota("L'assassino psicotico di %s se ne va. Non succede nulla." % nome(g), "attentato")
 					continue
 			_:
 				riesce = preso
 		if not riesce:
+			await _scena(x, esito if esito != "" else "mancato")
 			nota("L'attentato di %s contro %s fallisce (era %s)." % [nome(g), nome(vit), "altrove" if not preso else "fortunato"], "attentato")
-			await pausa(0.6)
 			continue
 		# difese della vittima
 		var salvo := await difese(vit, g)
 		if salvo:
+			await _scena(x, "salvo")
 			continue
 		var assassino := g if G[g]["vivo"] else -1
+		await _scena(x, "ucciso")
 		nota("%s è stato assassinato da %s (%s)!" % [nome(vit), nome(g), Dati.NOMI_LUOGHI[x["l"]]], "morte")
-		annuncio.emit("Assassinato!", "%s muore - %s" % [nome(vit), Dati.NOMI_LUOGHI[x["l"]]])
 		await uccidi(vit, assassino)
 		if vit == presidente:
 			morto_presidente = true
@@ -1330,6 +1347,11 @@ func assassinii() -> void:
 	await cugino_uffici()
 
 signal rivela_luoghi
+
+## lo schermo mette in scena il tentativo (luogo, vittima se c'è, sicario, esito) e il motore aspetta
+func _scena(x: Dictionary, esito: String) -> void:
+	attentato.emit(int(x["g"]), int(x["v"]), str(x["c"]), str(x["l"]), str(G[int(x["v"])]["luogo"]), esito)
+	await pausa(4.6)
 
 func _in_opz(o: Array, v: String) -> bool:
 	for x in o:
@@ -2009,7 +2031,7 @@ func combattimento(ribellione: bool) -> void:
 			nota("%s: %s su %s contro %s - %d colpi." % [nome(g), "la Cannoniera spara" if arma[0] == "cannoniera" else "attacco aereo", Dati.AREE[a]["n"], nome(h), colpi], "fuoco")
 			storia.append({"e": "bombarda", "f": fase_golpe, "a": a, "arma": arma[0]})
 			bombarda.emit(a, arma[0])
-			await pausa(2.6 if arma[0] == "aereo" else 1.8)
+			await pausa(4.4 if arma[0] == "aereo" else 2.6)
 			await perdite(h, a, colpi)
 			cambiato.emit()
 	# battaglie area per area

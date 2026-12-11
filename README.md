@@ -2,7 +2,7 @@
 
 Versione digitale in Godot 4.7 del classico **Junta** (Vincent Tsao, 1978): potere, intrighi, denaro e rivoluzioni nella Repubblica delle Banane.
 
-- **La TV è il tavolo**: mappa italiana in 2D o 3D con le pedine originali, le famiglie, le fasi, il diario.
+- **La TV è il tavolo**: i personaggi (scontornati dalle carte) in colonna a sinistra, primo il Presidente; la mappa italiana in 2D o 3D a destra; un riquadro in alto che racconta ogni fatto; le carte incarico in fila che volano ai giocatori; attentati e locazioni messi in scena.
 - **Ogni giocatore usa il telefono** (QR code sulla TV): mano, soldi in tasca, conto svizzero, domande del gioco. Si tocca la carta per giocarla. Si può giocare anche online, da case diverse.
 - **Giocatori finti** per i posti vuoti: comprano voti, minacciano, sparano in banca e tradiscono.
 - **Partita guidata** con il consigliere che spiega ogni fase e ogni scelta, e **regolamento** completo a pagine.

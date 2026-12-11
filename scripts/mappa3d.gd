@@ -294,7 +294,7 @@ func _modello_aereo() -> Node3D:
 
 func _scene(d: float) -> void:
 	for e in scene:
-		e["t"] += d
+		e["t"] += d * 0.68   # più lente: si deve vedere bene l'aereo che passa
 		var tt: float = e["t"]
 		var b: Vector3 = e["b"]
 		if e["tipo"] == "aereo":
@@ -557,7 +557,7 @@ func _process(d: float) -> void:
 		var nn: Node3D = x["n"]
 		var dest: Vector3 = x.get("d", nn.position)
 		if nn.position.distance_to(dest) > 0.002:
-			nn.position = nn.position.lerp(dest, min(1.0, d * 3.5))
+			nn.position = nn.position.lerp(dest, min(1.0, d * 2.2))
 			# un piccolo salto mentre si sposta
 			nn.position.y = 0.0
 	for a in anelli:

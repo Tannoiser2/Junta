@@ -46,8 +46,15 @@ ORDINE = [
 ]
 
 
-def font(nome, dim):
-    return ImageFont.truetype(os.path.join(FONT, nome), dim)
+def font(nome, dim, peso=None):
+    f = ImageFont.truetype(os.path.join(FONT, nome), dim)
+    if nome.startswith('SourceSans') or nome.startswith('Oswald'):
+        # sono font variabili: senza dirlo Pillow usa il peso più sottile
+        try:
+            f.set_variation_by_axes([peso or 500])
+        except Exception:
+            pass
+    return f
 
 
 def salva(im, percorso, q=86):
@@ -107,16 +114,18 @@ def arrotonda(im, r=26):
     return o
 
 
-# ------------------------------------------------------------------ ruoli (traduzione delle carte inglesi)
+# ------------------------------------------------------------------ ruoli: italiano scritto sulla grafica originale
+# Si parte dai fogli del modulo già ripuliti dal testo inglese (i file «copia» nella cartella del materiale)
+# e si scrive il testo italiano nello stesso posto e con lo stesso stile delle carte originali.
 RUOLI = [
-    ('presidente', 'Presidente', ['Controlla la Guardia Presidenziale.', 'Riceve gli aiuti allo sviluppo.', 'Assegna gli incarichi.', 'Propone il Bilancio.']),
-    ('ministro', 'Ministro degli Interni', ['Controlla la Polizia.', 'Può far occupare il Parlamento dalla Polizia per imporre il Bilancio.', 'Nella fase 6 può ordinare alla Squadra della Morte un assassinio.']),
-    ('ammiraglio', 'Ammiraglio', ['Controlla i Marines e può sparare con la Cannoniera.']),
-    ('aviazione', 'Comandante dell’Aviazione', ['Controlla i Paracadutisti e può ordinare gli Attacchi aerei.']),
-    ('generale1', 'Generale della Prima Brigata', ['Controlla la Prima Brigata dell’Esercito.']),
-    ('generale2', 'Generale della Seconda Brigata', ['Controlla la Seconda Brigata dell’Esercito.']),
-    ('generale3', 'Generale della Terza Brigata', ['Controlla la Terza Brigata dell’Esercito.']),
-    ('primo_ribelle', 'Leader dei Ribelli', []),
+    ('presidente', 'Presidente', ['Controlla la Guardia Presidenziale.', 'Riceve gli aiuti allo sviluppo.', 'Assegna gli incarichi.', 'Propone il Bilancio.'], (48, 168, 430, 300), 28),
+    ('ministro', 'Ministro degli Interni', ['Controlla la Polizia.', 'Può far occupare il Parlamento dalla Polizia per imporre il Bilancio.', 'Nella fase 6 può ordinare alla Squadra della Morte un assassinio.'], (48, 170, 300, 600), 27),
+    ('ammiraglio', 'Ammiraglio della Marina', ['Controlla i Marines e può sparare con la Cannoniera.'], (48, 172, 462, 300), 30),
+    ('aviazione', 'Comandante dell\u2019Aviazione', ['Controlla i Paracadutisti e può ordinare gli Attacchi aerei.'], (48, 172, 462, 300), 30),
+    ('generale1', 'Generale della Prima Brigata', ['Controlla la Prima Brigata dell\u2019Esercito.'], (48, 172, 462, 300), 30),
+    ('generale2', 'Generale della Seconda Brigata', ['Controlla la Seconda Brigata dell\u2019Esercito.'], (48, 172, 462, 300), 30),
+    ('generale3', 'Generale della Terza Brigata', ['Controlla la Terza Brigata dell\u2019Esercito.'], (48, 172, 462, 300), 30),
+    ('primo_ribelle', 'Leader dei Ribelli', ['Va al giocatore che dà inizio al Golpe nel round in corso.'], (48, 172, 462, 300), 30),
 ]
 
 
@@ -127,6 +136,25 @@ def cancella_testo(arr, box, cond):
     mask = cond(zona).astype(np.uint8) * 255
     mask = cv2.dilate(mask, np.ones((5, 5), np.uint8), iterations=2)
     arr[y0:y1, x0:x1] = cv2.inpaint(zona, mask, 7, cv2.INPAINT_TELEA)
+
+
+def righe_a_capo(d, testi, f, larg, puntati):
+    righe = []
+    for par in testi:
+        parole = par.split()
+        r = ''
+        primo = True
+        for p_ in parole:
+            prova = (r + ' ' + p_).strip()
+            pref = ('\u2022 ' if primo else '   ') if puntati else ''
+            if d.textlength(pref + prova, font=f) <= larg:
+                r = prova
+            else:
+                righe.append((pref, r))
+                primo = False
+                r = p_
+        righe.append((('\u2022 ' if primo else '   ') if puntati else '', r))
+    return righe
 
 
 def testo_adattato(d, box, righe_testo, fnome, dim, colore, bordo=None, centro=True, interl=1.12):
@@ -161,45 +189,83 @@ def testo_adattato(d, box, righe_testo, fnome, dim, colore, bordo=None, centro=T
         y += dim * interl
 
 
-def carta_di_carta(im, box, alfa=238):
-    """Un foglietto color pergamena (come il fondo delle carte) sopra il testo inglese."""
-    over = Image.new('RGBA', im.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(over)
-    d.rounded_rectangle(box, 10, fill=(238, 230, 212, alfa), outline=(150, 130, 105, 200), width=2)
-    over = over.filter(ImageFilter.GaussianBlur(0.6))
-    return Image.alpha_composite(im.convert('RGBA'), over)
+def corpo(d, box, testi, dim, colore):
+    """Il testo della carta come nell'originale: elenco puntato se le voci sono più d'una."""
+    x0, y0, x1, y1 = box
+    puntati = len(testi) > 1
+    while dim > 14:
+        f = font('SourceSans3.ttf', dim)
+        righe = righe_a_capo(d, testi, f, x1 - x0, puntati)
+        alt = len(righe) * dim * 1.18 + (len(testi) - 1) * dim * 0.35
+        if alt <= y1 - y0:
+            break
+        dim -= 1
+    y = y0
+    for i, (pref, r) in enumerate(righe):
+        if pref.startswith('\u2022') and i > 0:
+            y += dim * 0.35
+        d.text((x0, y), pref + r, font=f, fill=colore)
+        y += dim * 1.18
 
 
-ZONE = {'presidente': (18, 160, 350, 425), 'ministro': (18, 160, 318, 600), 'primo_ribelle': (18, 150, 482, 240)}
-
-
-def ruoli(tts):
-    fronte = Image.open(os.path.join(tts, 'httpimgurcomLcPZJ8Mpng.jpg')).convert('RGB')
-    retro = Image.open(os.path.join(tts, 'httpimgurcomkoP2x6hpng.jpg')).convert('RGB')
+def ruoli(materiale):
+    cart = os.path.join(materiale, 'Nuova cartella con elementi')
+    fronte = Image.open(os.path.join(cart, 'httpimgurcomLcPZJ8Mpng copia.jpg')).convert('RGB')
+    retro = Image.open(os.path.join(cart, 'httpimgurcomkoP2x6hpng copia.jpg')).convert('RGB')
     W, H = 500, 778
-    for i, (rid, titolo, testo) in enumerate(RUOLI):
+    for i, (rid, titolo, testo, box, dim) in enumerate(RUOLI):
         for lato, foglio in (('', fronte), ('_ribelle', retro)):
-            c = np.array(foglio.crop((i * W, 0, (i + 1) * W, H)))
-            cancella_testo(c, (118, 20, 488, 175), lambda z: ((z[..., 0] > 150) & (z[..., 1] > 140) & (z[..., 2] < 120)) | (z.sum(-1) < 170))
-            im = Image.fromarray(c).convert('RGBA')
-            ribelle = lato == '_ribelle'
-            zona = ZONE.get(rid, (18, 160, 482, 280 if ribelle else 238))
-            if rid == 'primo_ribelle':
-                testo = ['Va al giocatore che dà inizio al Golpe nel round in corso.']
-            im = carta_di_carta(im, zona)
+            im = foglio.crop((i * W, 0, (i + 1) * W, H)).convert('RGBA')
             d = ImageDraw.Draw(im)
-            testo_adattato(d, (150, 28, 480, 160), [titolo], 'AlfaSlabOne-Regular.ttf', 40, (250, 228, 60), (40, 30, 20))
-            x0, y0, x1, y1 = zona
-            if ribelle:
-                testo_adattato(d, (x0 + 10, y0 + 6, x1 - 10, y0 + 44), ['RIBELLE'], 'AlfaSlabOne-Regular.ttf', 32, (200, 30, 25), (250, 240, 220))
-                y0 += 44
-            righe = ['\u2022 ' + t for t in testo] if len(testo) > 1 else testo
-            testo_adattato(d, (x0 + 14, y0 + 10, x1 - 12, y1 - 8), righe, 'SourceSans3.ttf', 30, (45, 40, 36), centro=False, interl=1.16)
+            # titolo giallo con il bordo scuro, accanto alla mano del voto (come in originale)
+            testo_adattato(d, (122, 38, 458, 150), [titolo], 'AlfaSlabOne-Regular.ttf', 40, (247, 226, 58), (58, 40, 22), interl=1.02)
+            corpo(d, box, testo, dim, (52, 44, 38))
             im = im.convert('RGB').resize((420, round(420 * H / W)), Image.LANCZOS)
             salva(arrotonda(im), os.path.join(OUT, 'ruoli', rid + lato + '.webp'))
             if rid in ('presidente', 'primo_ribelle'):
                 break
     print('ruoli fatti')
+
+
+# ------------------------------------------------------------------ personaggi scontornati dalle carte
+def _piu_grande(o):
+    a = np.array(o)
+    al = (a[..., 3] > 100).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(al, 8)
+    if n > 1:
+        k = 1 + np.argmax(st[1:, cv2.CC_STAT_AREA])
+        m = (lab == k).astype(np.uint8) * 255
+        m = cv2.dilate(m, np.ones((7, 7), np.uint8))
+        a[..., 3] = np.minimum(a[..., 3], m)
+    o = Image.fromarray(a)
+    return o.crop(o.getbbox())
+
+
+def personaggi(materiale):
+    from rembg import remove, new_session
+    s = new_session('u2net')
+    cart = os.path.join(materiale, 'Nuova cartella con elementi')
+    fronte = Image.open(os.path.join(cart, 'httpimgurcomLcPZJ8Mpng copia.jpg')).convert('RGB')
+    retro = Image.open(os.path.join(cart, 'httpimgurcomkoP2x6hpng copia.jpg')).convert('RGB')
+    os.makedirs(os.path.join(OUT, 'personaggi'), exist_ok=True)
+    for i, (rid, *_r) in enumerate(RUOLI):
+        for lato, foglio in (('', fronte), ('_ribelle', retro)):
+            if lato and rid in ('presidente', 'primo_ribelle'):
+                continue
+            c = foglio.crop((i * 500 + 22, 130, i * 500 + 478, 655))
+            o = _piu_grande(remove(c, session=s))
+            o.thumbnail((360, 420), Image.LANCZOS)
+            salva(o, os.path.join(OUT, 'personaggi', rid + lato + '.webp'), 88)
+    # gli assassini dalle carte italiane (riquadri scelti a mano sulle illustrazioni)
+    box = {'ass_psicotico': (200, 130, 412, 470), 'ass_straniero': (238, 92, 416, 548), 'ass_monarchico': (250, 150, 416, 625)}
+    for a in ['ass_straniero', 'ass_ministro', 'ass_monarchico', 'ass_paparazzo', 'ass_professionista', 'ass_psicotico', 'ass_scassinatore', 'ass_dilettante']:
+        im = Image.open(os.path.join(OUT, 'carte', a + '.webp')).convert('RGB')
+        w, h = im.size
+        c = im.crop(box.get(a, (12, int(h * 0.40), w - 12, h - 14)))
+        o = _piu_grande(remove(c, session=s))
+        o.thumbnail((360, 420), Image.LANCZOS)
+        salva(o, os.path.join(OUT, 'personaggi', a + '.webp'), 88)
+    print('personaggi fatti')
 
 
 # ------------------------------------------------------------------ pedine
@@ -341,7 +407,8 @@ if __name__ == '__main__':
     materiale, tts, pdf_mappa = sys.argv[1:4]
     mappa(pdf_mappa)
     carte(os.path.join(materiale, 'Carte Junta.pdf'))
-    ruoli(tts)
+    ruoli(materiale)
+    personaggi(materiale)
     pedine(tts)
     soldi(tts)
     luoghi()
