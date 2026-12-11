@@ -451,32 +451,29 @@ func _mat_meeple(nome: String) -> StandardMaterial3D:
 	return mat_meeple[nome]
 
 ## la bandierina di famiglia: il colore della famiglia con il suo simbolo
+## la bandiera quadrata della famiglia: il selfie (o il ritratto del capofamiglia) a tutta tela, con un bordino del colore della famiglia
 func _texture_famiglia(fam_: String) -> Texture2D:
 	if tex_fam.has(fam_):
 		return tex_fam[fam_]
-	var w := 160
-	var h := 100
+	var lato := 128
 	var c: Color = Dati.COLORI_FAMIGLIE.get(fam_, Color(0.5, 0.5, 0.5))
-	var im := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var im := Image.create(lato, lato, false, Image.FORMAT_RGBA8)
 	im.fill(c)
-	for x in w:
-		for b in 5:
-			im.set_pixel(x, b, c.darkened(0.3))
-			im.set_pixel(x, h - 1 - b, c.darkened(0.3))
+	var foto: Image = null
 	if selfie_fam.has(fam_):
-		var si: Image = selfie_fam[fam_].duplicate()
-		si.convert(Image.FORMAT_RGBA8)
-		si.resize(92, 92, Image.INTERPOLATE_BILINEAR)
-		im.blend_rect(si, Rect2i(0, 0, 92, 92), Vector2i(w / 2 - 46, h / 2 - 46))
-		tex_fam[fam_] = ImageTexture.create_from_image(im)
-		return tex_fam[fam_]
-	var em: Texture2D = load("res://assets/img/famiglie/%s.webp" % fam_)
-	if em:
-		var ei := em.get_image()
-		ei.decompress()
-		ei.convert(Image.FORMAT_RGBA8)
-		ei.resize(84, 84, Image.INTERPOLATE_BILINEAR)
-		im.blend_rect(ei, Rect2i(0, 0, 84, 84), Vector2i(w / 2 - 42, h / 2 - 42))
+		foto = selfie_fam[fam_].duplicate()
+	else:
+		var t: Texture2D = load("res://assets/img/famiglie_quadri/%s.webp" % fam_)
+		if t:
+			foto = t.get_image()
+	if foto:
+		foto.decompress()
+		foto.convert(Image.FORMAT_RGBA8)
+		var l2 := mini(foto.get_width(), foto.get_height())
+		foto = foto.get_region(Rect2i((foto.get_width() - l2) / 2, (foto.get_height() - l2) / 2, l2, l2))
+		var b := 6
+		foto.resize(lato - 2 * b, lato - 2 * b, Image.INTERPOLATE_BILINEAR)
+		im.blit_rect(foto, Rect2i(0, 0, lato - 2 * b, lato - 2 * b), Vector2i(b, b))
 	tex_fam[fam_] = ImageTexture.create_from_image(im)
 	return tex_fam[fam_]
 
@@ -505,8 +502,9 @@ func _bandierina(fam_: String) -> Node3D:
 	n.add_child(asta)
 	var tela := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(0.26, 0.16)
+	pm.size = Vector2(0.22, 0.22)
 	pm.subdivide_width = 10
+	pm.subdivide_depth = 4
 	pm.orientation = PlaneMesh.FACE_Z
 	tela.mesh = pm
 	if mat_shader == null:

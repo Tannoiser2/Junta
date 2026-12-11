@@ -1954,6 +1954,7 @@ func _metti_selfie(slot: int, im: Image) -> void:
 	im = im.get_region(Rect2i((im.get_width() - lato) / 2, (im.get_height() - lato) / 2, lato, lato))
 	if lato != 256:
 		im.resize(256, 256, Image.INTERPOLATE_BILINEAR)
+	selfie_quadro[slot] = im.duplicate()
 	var c := Vector2(127.5, 127.5)
 	for y in 256:
 		for x in 256:
@@ -1969,7 +1970,8 @@ func _metti_selfie(slot: int, im: Image) -> void:
 	_selfie_bandiere()
 	sporco = true
 
-var selfie_img := {}   # slot -> Image
+var selfie_img := {}   # slot -> Image (nel cerchio)
+var selfie_quadro := {}   # slot -> Image quadrata (per le bandiere)
 
 ## i selfie sulle bandierine 3D delle famiglie
 func _selfie_bandiere() -> void:
@@ -1978,7 +1980,7 @@ func _selfie_bandiere() -> void:
 	for g in mini(gioc_posti.size(), motore.n()):
 		var sl := int(gioc_posti[g].get("slot", -1))
 		if selfie_img.has(sl):
-			m3d.imposta_selfie(str(motore.G[g]["fam"]), selfie_img[sl])
+			m3d.imposta_selfie(str(motore.G[g]["fam"]), selfie_quadro.get(sl, selfie_img[sl]))
 
 # ------------------------------------------------------------------ selfie a tema con l'API di Google (Gemini, immagini)
 var chiave_google := ""
