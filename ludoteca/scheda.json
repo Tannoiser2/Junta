@@ -5,5 +5,9 @@
   "online": true,
   "sezione": "conversione",
   "ordine": 199.7,
-  "generi": ["Party", "Wargame"]
+  "generi": [
+    "Party",
+    "Wargame"
+  ],
+  "bgg": 242
 }
