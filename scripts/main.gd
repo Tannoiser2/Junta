@@ -52,6 +52,7 @@ var in_volo := {}            # "g:ufficio" -> secondi: la carta sta ancora volan
 var rett_uff := {}           # ufficio -> riquadro della carta nella fila in basso (fase 2)
 var mano_su := -1            # carta della mano sollevata dal mouse
 var diario_aperto := false
+var ultimo_ritratto := {}     # g -> ultimo incarico (per il ritratto di chi resta senza)
 var ultima_area := ""         # dove si combatte (lì rotolano i dadi in 3D)
 var t_bilancio := -10.0       # per far partire le banconote del Bilancio una dopo l'altra
 var conta_bilancio := 0
@@ -96,6 +97,10 @@ func _ready() -> void:
 		for a in OS.get_cmdline_user_args():
 			var kv := a.split("=")
 			par[kv[0]] = kv[1] if kv.size() > 1 else ""
+	if par.has("cam"):
+		# per le prove: cam=distanza,inclinazione,x,z
+		var c := str(par["cam"]).split(",")
+		m3d.set_meta("cam", c)
 	if par.has("tre_d"):
 		tre_d = true
 	rete.inizia()
@@ -545,7 +550,7 @@ func _nuovo_motore() -> void:
 	motore.fucilazione.connect(func(p, g):
 		effetti.zona = rett_mappa
 		var fig := ritratto(g)
-		if fig.begins_with("famiglie/") and (g == motore.leader or motore.G[g]["ribelle"]):
+		if g == motore.leader:
 			fig = "personaggi/primo_ribelle"
 		effetti.fucilazione({"vittima": fig, "vnome": motore.nome(g), "pnome": motore.nome(p), "ribelle": g == motore.leader})
 		rete.suono("tamburo")
@@ -559,6 +564,7 @@ func _nuovo_motore() -> void:
 	diario = []
 	cronaca = []
 	in_volo = {}
+	ultimo_ritratto = {}
 	domande_schermo = []
 	tutor_visti = {}
 
@@ -805,10 +811,18 @@ func ritratto(g: int) -> String:
 	var uf := motore.uffici_di(g)
 	for u in ["ministro", "ammiraglio", "aviazione", "generale1", "generale2", "generale3"]:
 		if uf.has(u):
+			ultimo_ritratto[g] = u
 			return "personaggi/" + u + ("_ribelle" if rib else "")
 	if g == motore.leader and motore.fase_golpe >= 0:
 		return "personaggi/primo_ribelle"
-	return "famiglie/" + motore.G[g]["fam"]
+	# senza incarico: il personaggio che aveva l'ultima volta; all'inizio uno per famiglia
+	var u2: String = ultimo_ritratto.get(g, "")
+	if u2 == "":
+		var tutti := ["generale1", "ministro", "ammiraglio", "aviazione", "generale2", "generale3", "presidente"]
+		u2 = tutti[Dati.FAMIGLIE.find(motore.G[g]["fam"]) % tutti.size()]
+	if u2 == "presidente":
+		return "personaggi/presidente"
+	return "personaggi/" + u2 + ("_ribelle" if rib else "")
 
 func _area_cliccata(a: String) -> void:
 	var d := domanda_attiva()

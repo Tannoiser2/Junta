@@ -36,6 +36,11 @@ var tex_bandiera := {}
 var scene: Array = []   # aerei e cannonate in corso
 var dadi: Array = []    # dadi che rotolano sul tavolo: {n, da, a, q0, q1, asse, t, dur}
 var tex_facce := {}
+var sagome := {}        # meeple: nome -> {r, p}
+var mesh_meeple := {}
+var mat_meeple := {}
+var tex_fam := {}
+var modelli := {}
 var mat_shader: Shader
 
 const SHADER_BANDIERA := """
@@ -162,7 +167,7 @@ func _bandiera(parte: String, grande: bool) -> Node3D:
 	var cil := CylinderMesh.new()
 	cil.top_radius = 0.02
 	cil.bottom_radius = 0.025
-	cil.height = 1.1 if grande else 0.85
+	cil.height = 0.8 if grande else 0.62
 	asta.mesh = cil
 	var ma := StandardMaterial3D.new()
 	ma.albedo_color = Color(0.35, 0.25, 0.15)
@@ -171,7 +176,7 @@ func _bandiera(parte: String, grande: bool) -> Node3D:
 	n.add_child(asta)
 	var tela := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(0.7 if grande else 0.5, 0.42 if grande else 0.3)
+	pm.size = Vector2(0.48 if grande else 0.36, 0.29 if grande else 0.22)
 	pm.subdivide_width = 12
 	pm.orientation = PlaneMesh.FACE_Z
 	tela.mesh = pm
@@ -236,8 +241,8 @@ func bombarda_effetto(a: String, arma: String) -> void:
 	var b := px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1] + 40))
 	var e := {"tipo": arma, "b": b, "t": 0.0, "nodi": [], "scoppi": {}}
 	if arma == "aereo":
-		var aereo := _modello_aereo()
-		aereo.scale = Vector3.ONE * 2.0
+		var aereo := _modello("aereo", 1.3)
+		aereo.rotation.y = PI   # il muso del modello guarda verso -X, l'aereo vola verso +X
 		radice.add_child(aereo)
 		e["nodi"].append(aereo)
 		for i in 6:
@@ -316,7 +321,7 @@ func _scene(d: float) -> void:
 					e["scoppi"][i] = true
 					_scoppio(punto)
 		else:
-			var g := px3(Vector2(Dati.POSTI_FUORI["cannoniera"][0], Dati.POSTI_FUORI["cannoniera"][1]))
+			var g := px3(Vector2(Dati.POSTI_FUORI["cannoniera"][0] + 102.0, Dati.POSTI_FUORI["cannoniera"][1] - 68.0)) + Vector3(0, 0.25, 0)
 			for i in 3:
 				var t0 := i * 0.3
 				var k := (tt - t0) / 1.0
@@ -366,38 +371,226 @@ func px3(p: Vector2) -> Vector3:
 func p3px(v: Vector3) -> Vector2:
 	return Vector2((v.x / LARGO + 0.5) * Dati.MAPPA_W, (v.z / ALTO + 0.5) * Dati.MAPPA_H)
 
+# ------------------------------------------------------------------ meeple: figure scontornate, spesse 5 mm
+const ALTEZZA_MEEPLE := 0.3
+const SPESSORE_MEEPLE := 0.05      # in scala: un meeple di 3 cm spesso 5 mm
+const FIGURE := {"brigata1": 6, "brigata2": 6, "brigata3": 6, "polizia": 6, "paracadutisti": 6, "marines": 6,
+	"guardia": 4, "guardie_banca": 4, "milizia": 4, "lega": 4, "studenti": 3, "rivoltosi": 3, "dimostranti": 3, "scioperanti": 3}
+
+func _carica_sagome() -> void:
+	if not sagome.is_empty():
+		return
+	var f := FileAccess.open("res://assets/img/meeple/sagome.json", FileAccess.READ)
+	if f:
+		sagome = JSON.parse_string(f.get_as_text())
+
+func _varianti(tipo: String) -> Array:
+	_carica_sagome()
+	var r := []
+	for k in ["a", "b", "c"]:
+		if sagome.has(tipo + "_" + k):
+			r.append(tipo + "_" + k)
+	return r
+
+## la figura estrusa: faccia davanti e dietro col disegno, il bordo spesso colorato come il disegno
+func _mesh_meeple(nome: String) -> ArrayMesh:
+	if mesh_meeple.has(nome):
+		return mesh_meeple[nome]
+	var sg: Dictionary = sagome[nome]
+	var rap: float = sg["r"]
+	var h := ALTEZZA_MEEPLE
+	var w := h * rap
+	var poli := PackedVector2Array()
+	for q in sg["p"]:
+		poli.append(Vector2(q[0], q[1]))
+	var tri := Geometry2D.triangulate_polygon(poli)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var t2 := SPESSORE_MEEPLE / 2.0
+	var pos := func(q: Vector2, z: float) -> Vector3: return Vector3((q.x - 0.5) * w, (1.0 - q.y) * h, z)
+	# davanti (+Z) e dietro (-Z, specchiato)
+	for i in range(0, tri.size(), 3):
+		for j in [0, 2, 1]:
+			var q: Vector2 = poli[tri[i + j]]
+			st.set_normal(Vector3.BACK)
+			st.set_uv(q)
+			st.add_vertex(pos.call(q, t2))
+		for j in [0, 1, 2]:
+			var q: Vector2 = poli[tri[i + j]]
+			st.set_normal(Vector3.FORWARD)
+			st.set_uv(Vector2(q.x, q.y))
+			st.add_vertex(pos.call(q, -t2))
+	# il bordo: un quadrilatero per lato, col colore del disegno lì vicino (un po' più scuro nel materiale)
+	var n := poli.size()
+	var verso := 1.0 if Geometry2D.is_polygon_clockwise(poli) else -1.0
+	for i in n:
+		var q0: Vector2 = poli[i]
+		var q1: Vector2 = poli[(i + 1) % n]
+		var dir := (q1 - q0)
+		var nor := Vector3(dir.y * h, dir.x * w, 0).normalized() * verso
+		var a0: Vector3 = pos.call(q0, t2)
+		var a1: Vector3 = pos.call(q1, t2)
+		var b0: Vector3 = pos.call(q0, -t2)
+		var b1: Vector3 = pos.call(q1, -t2)
+		for v in [[a0, q0], [b0, q0], [a1, q1], [a1, q1], [b0, q0], [b1, q1]]:
+			st.set_normal(nor)
+			st.set_uv(v[1])
+			st.add_vertex(v[0])
+	var m := st.commit()
+	# se il lato è venuto rovesciato, il materiale disegna comunque le due facce
+	mesh_meeple[nome] = m
+	return m
+
+func _mat_meeple(nome: String) -> StandardMaterial3D:
+	if not mat_meeple.has(nome):
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = load("res://assets/img/meeple/%s.webp" % nome)
+		m.roughness = 0.75
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_meeple[nome] = m
+	return mat_meeple[nome]
+
+## la bandierina di famiglia: il colore della famiglia con il suo simbolo
+func _texture_famiglia(fam_: String) -> Texture2D:
+	if tex_fam.has(fam_):
+		return tex_fam[fam_]
+	var w := 160
+	var h := 100
+	var c: Color = Dati.COLORI_FAMIGLIE.get(fam_, Color(0.5, 0.5, 0.5))
+	var im := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	im.fill(c)
+	for x in w:
+		for b in 5:
+			im.set_pixel(x, b, c.darkened(0.3))
+			im.set_pixel(x, h - 1 - b, c.darkened(0.3))
+	var em: Texture2D = load("res://assets/img/famiglie/%s.webp" % fam_)
+	if em:
+		var ei := em.get_image()
+		ei.decompress()
+		ei.convert(Image.FORMAT_RGBA8)
+		ei.resize(84, 84, Image.INTERPOLATE_BILINEAR)
+		im.blend_rect(ei, Rect2i(0, 0, 84, 84), Vector2i(w / 2 - 42, h / 2 - 42))
+	tex_fam[fam_] = ImageTexture.create_from_image(im)
+	return tex_fam[fam_]
+
+func _bandierina(fam_: String) -> Node3D:
+	var n := Node3D.new()
+	var asta := MeshInstance3D.new()
+	var cil := CylinderMesh.new()
+	cil.top_radius = 0.008
+	cil.bottom_radius = 0.01
+	cil.height = 0.55
+	asta.mesh = cil
+	asta.material_override = _mat_colore(Color(0.35, 0.25, 0.15))
+	asta.position.y = cil.height / 2.0
+	n.add_child(asta)
+	var tela := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(0.26, 0.16)
+	pm.subdivide_width = 10
+	pm.orientation = PlaneMesh.FACE_Z
+	tela.mesh = pm
+	if mat_shader == null:
+		mat_shader = Shader.new()
+		mat_shader.code = SHADER_BANDIERA
+	var sm := ShaderMaterial.new()
+	sm.shader = mat_shader
+	sm.set_shader_parameter("tex", _texture_famiglia(fam_))
+	sm.set_shader_parameter("fase", randf() * 6.0)
+	tela.material_override = sm
+	tela.position = Vector3(pm.size.x / 2.0 + 0.008, cil.height - pm.size.y / 2.0 - 0.005, 0)
+	n.add_child(tela)
+	return n
+
+## un modello 3D vero (aereo, cannoniera, elicottero), lungo «lungo» unità
+func _modello(nome: String, lungo: float) -> Node3D:
+	if not modelli.has(nome):
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = load("res://assets/modelli/%s.webp" % nome)
+		m.roughness = 0.6
+		modelli[nome] = [load("res://assets/modelli/%s.res" % nome), m]
+	var mi := MeshInstance3D.new()
+	mi.mesh = modelli[nome][0]
+	mi.material_override = modelli[nome][1]
+	var ab: AABB = mi.mesh.get_aabb()
+	var s := lungo / maxf(0.001, ab.size.x)
+	mi.scale = Vector3.ONE * s
+	mi.position = Vector3(-ab.get_center().x * s, -ab.position.y * s, -ab.get_center().z * s)
+	var n := Node3D.new()
+	n.add_child(mi)
+	return n
+
+## un'unità sul tavolo: le figure su una base del colore della famiglia, con la bandierina; quante > 1 = un numero
 func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 	var n := Node3D.new()
+	var col: Color = Dati.COLORI_FAMIGLIE.get(fam_, Color(0.45, 0.4, 0.33))
+	var base := MeshInstance3D.new()
 	var cil := CylinderMesh.new()
-	cil.top_radius = R
-	cil.bottom_radius = R
-	cil.height = SPESSORE
-	cil.radial_segments = 24
-	var q := QuadMesh.new()
-	q.size = Vector2(R * 2.0, R * 2.0)
-	for i in mini(quante, 8):
-		var d := MeshInstance3D.new()
-		d.mesh = cil
-		d.material_override = mat_fam.get(fam_, mat_fam[""])
-		d.position.y = SPESSORE * (i + 0.5)
-		n.add_child(d)
-	var top := MeshInstance3D.new()
-	top.mesh = q
-	top.material_override = mat_ped.get(tipo)
-	top.rotation_degrees.x = -90
-	top.position.y = SPESSORE * mini(quante, 8) + 0.002
-	n.add_child(top)
+	cil.top_radius = 0.23
+	cil.bottom_radius = 0.24
+	cil.height = 0.03
+	cil.radial_segments = 28
+	base.mesh = cil
+	base.material_override = _mat_colore(col.darkened(0.15))
+	base.position.y = 0.015
+	n.add_child(base)
+	var var_ := _varianti(tipo)
+	if tipo == "elicottero":
+		var e := _modello("elicottero", 0.55)
+		e.position.y = 0.03
+		e.rotation.y = -0.4
+		n.add_child(e)
+	elif tipo == "cannoniera":
+		# grande e girata come la cannoniera disegnata sulla mappa, così la copre (prua verso nord-nord-ovest)
+		var e := _modello("cannoniera", 1.4)
+		e.rotation.y = -1.23
+		e.position = Vector3(102.0, 0.0, -68.0) * (LARGO / Dati.MAPPA_W)
+		n.add_child(e)
+		base.visible = false
+	elif tipo == "attacco_aereo":
+		var e := _modello("aereo", 0.5)
+		e.position.y = 0.03
+		n.add_child(e)
+	elif var_.is_empty():
+		var top := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(R * 2.0, R * 2.0)
+		top.mesh = q
+		top.material_override = mat_ped.get(tipo)
+		top.rotation_degrees.x = -90
+		top.position.y = 0.032
+		n.add_child(top)
+	else:
+		var nf: int = FIGURE.get(tipo, 4)
+		var file := 2 if nf > 3 else 1
+		var per := ceili(nf / float(file))
+		for i in nf:
+			var r := i / per
+			var c := i % per
+			var nome: String = var_[(i + r) % var_.size()]
+			var mi := MeshInstance3D.new()
+			mi.mesh = _mesh_meeple(nome)
+			mi.material_override = _mat_meeple(nome)
+			var dx := (c - (per - 1) / 2.0) * 0.13 + (0.045 if r == 1 else 0.0)
+			var dz := 0.06 - r * 0.13 if file == 2 else 0.0
+			mi.position = Vector3(dx, 0.03, dz)
+			mi.rotation.y = sin(i * 2.7) * 0.25
+			n.add_child(mi)
+	if fam_ != "":
+		var b := _bandierina(fam_)
+		b.position = Vector3(-0.2, 0.03, -0.12)
+		n.add_child(b)
 	if quante > 1:
 		var l := Label3D.new()
-		l.text = "%d" % quante
+		l.text = "x%d" % quante
 		l.font = load("res://assets/font/Oswald.ttf")
 		l.font_size = 64
-		l.pixel_size = 0.005
+		l.pixel_size = 0.0028
 		l.modulate = Color(0.1, 0.08, 0.06)
 		l.outline_modulate = Color(0.98, 0.93, 0.8)
 		l.outline_size = 16
 		l.rotation_degrees.x = -90
-		l.position = Vector3(R * 0.85, top.position.y + 0.01, -R * 0.85)
+		l.position = Vector3(0.17, 0.035, 0.17)
 		n.add_child(l)
 	return n
 
@@ -576,7 +769,13 @@ func _process(d: float) -> void:
 	lampi = lampi.filter(func(l): return l[1] < 1.1)
 
 func _camera() -> void:
-	dist = clamp(dist, 2.5, 22.0)
+	if has_meta("cam"):
+		var c: Array = get_meta("cam")
+		remove_meta("cam")
+		dist = float(c[0])
+		pitch = float(c[1])
+		centro = Vector3(float(c[2]), 0, float(c[3]))
+	dist = clamp(dist, 1.2, 22.0)
 	pitch = clamp(pitch, 0.35, 1.5)
 	centro.x = clamp(centro.x, -LARGO / 2.0, LARGO / 2.0)
 	centro.z = clamp(centro.z, -ALTO / 2.0, ALTO / 2.0)
