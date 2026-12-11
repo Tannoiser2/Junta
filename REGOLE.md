@@ -170,15 +170,15 @@ Donazioni segrete: prendi la prima banconota degli aiuti.
 
 Eventi: effetti speciali (Interruzione di corrente e Recesso estivo annullano il secondo turno di voto, Riconteggio fa ripetere una votazione, Giorno di festa chiude la banca, Spia in Svizzera ti fa vedere un conto...). Le carte la spiegano: tocca la carta per giocarla.
 
-## Ritorno dall'esilio e altre regole
+## Esilio, dimissioni e altre regole
 
-Chi è in esilio può rientrare all'inizio di un round: il Ministro degli Interni può farlo eliminare subito, gratis e senza errori (le carte che proteggono dagli assassinii valgono anche qui). L'esiliato riprende i suoi incarichi.
+Chi è in esilio può rientrare all'inizio di un round: il Ministro degli Interni può farlo eliminare subito, gratis e senza errori (le carte che proteggono dagli assassinii valgono anche qui). Durante un Golpe, invece, si rientra con un salvacondotto: nessuno può ucciderti al rientro e riprendi il comando delle tue unità.
 
-Un esiliato può comunque vincere: conta il conto svizzero.
+Il Presidente può dimettersi per fuggire in esilio (scegliendo un'ambasciata come località): si elegge subito un nuovo Presidente. Durante il Golpe chiunque tranne il Presidente può abbandonare le truppe e fuggire in un'ambasciata.
 
-Promesse e tradimenti sono permessi: un accordo che si può eseguire subito va rispettato, una promessa per il futuro... dipende da te.
+Nel Golpe si possono cedere le proprie unità di un'area a un altro giocatore; chi si ritira può entrare in un'area occupata solo con il permesso di chi c'è.
 
-In questa versione digitale: i soldi si regalano dal telefono (pulsante Regala), le trattative si fanno a voce intorno al tavolo (o in chat), i giocatori finti trattano a modo loro: minacciano, chiedono, e tradiscono quando conviene.
+Un esiliato può comunque vincere: conta il conto svizzero. Promesse e tradimenti sono permessi; i soldi si regalano dal telefono (pulsante Regala).
 
 ## Giocare con TV e telefoni
 
@@ -198,9 +198,11 @@ Mappa: trascina per spostarla, rotella o due dita per lo zoom; in 3D tasto destr
 - **Collegamenti fra le aree**: ricavati dalla mappa (vedi `Dati.COLLEGAMENTI` in `scripts/dati.gd`); se trovi un confine sbagliato basta correggere quell'elenco.
 - **Voto**: in ogni turno di votazione si sceglie un'opzione e si toccano le carte (uffici, influenze, voti) da usare per quell'opzione; nel secondo turno si possono aggiungere voti a un'altra opzione.
 - **Combattimento**: chi spara sceglie una volta il bersaglio per le tre ondate di fuoco; le perdite le sceglie il gioco partendo dalle unità disarmate.
-- **Ritirata**: ci si ritira in un'area vicina libera o con sole proprie unità (il permesso degli altri non è gestito).
+- **Ritirata**: in un'area vicina libera, oppure in un'area occupata se chi c'è dà il permesso.
 - **Trattative**: si fanno a voce (o in chat); dal telefono si possono regalare soldi a chiunque. I giocatori finti trattano a modo loro: minacciano durante il bilancio, ringraziano, e tradiscono.
-- **Non ancora gestiti**: dimissioni volontarie del Presidente, esilio durante il Golpe, salvacondotto per rientrare dall'esilio durante il Golpe, trasferimento di unità fra giocatori.
+- **Dimissioni**: il Presidente si dimette scegliendo l'esilio come località; si elegge subito il successore.
+- **Esilio e Golpe**: durante il Golpe si può fuggire in un'ambasciata (le unità restano senza comandante) e chi è in esilio può rientrare con un salvacondotto all'inizio di ogni fase; nel Golpe si possono cedere le proprie unità di un'area a un altro giocatore.
+- **Effetti**: carte degli incarichi e banconote (coperte) che volano fra i giocatori, bandiere del Presidente e dei Ribelli sulle aree, aerei che sganciano le bombe, cannonate ad arco, sfilata finale dei personaggi che si dichiarano.
 - **Salvataggi**: la partita si salva all'inizio di ogni round (Firebase e browser) e si riprende dal menu.
 
 ## I giocatori finti (IA)

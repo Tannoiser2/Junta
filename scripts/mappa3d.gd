@@ -31,6 +31,27 @@ var anelli: Array = []
 var segnalini := {}
 var t := 0.0
 var lampi: Array = []
+var bandiere := {}      # "area|parte" -> nodo
+var tex_bandiera := {}
+var scene: Array = []   # aerei e cannonate in corso
+var mat_shader: Shader
+
+const SHADER_BANDIERA := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D tex : source_color, filter_linear;
+uniform float fase = 0.0;
+void vertex() {
+	float x = UV.x;
+	VERTEX.z += sin(TIME * 5.0 + x * 6.0 + fase) * 0.08 * x;
+	VERTEX.y += sin(TIME * 3.0 + x * 4.0 + fase) * 0.015 * x;
+}
+void fragment() {
+	vec4 c = texture(tex, UV);
+	ALBEDO = c.rgb * (0.85 + 0.15 * sin(TIME * 5.0 + UV.x * 6.0));
+	ROUGHNESS = 0.9;
+}
+"""
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -103,6 +124,230 @@ func _ready() -> void:
 	cam.fov = 40
 	vp.add_child(cam)
 	_camera()
+
+## la bandiera disegnata pixel per pixel (verde-giallo-verde con la banana, o rosso-nero con la stella)
+func _texture_bandiera(parte: String) -> Texture2D:
+	if tex_bandiera.has(parte):
+		return tex_bandiera[parte]
+	var w := 160
+	var h := 96
+	var im := Image.create(w, h, false, Image.FORMAT_RGB8)
+	var stella := PackedVector2Array()
+	for i in 10:
+		var ang := -PI / 2.0 + i * PI / 5.0
+		var rr := 26.0 if i % 2 == 0 else 11.0
+		stella.append(Vector2(w / 2.0, h / 2.0) + Vector2(cos(ang), sin(ang)) * rr)
+	for y in h:
+		for x in w:
+			var c: Color
+			if parte == "r":
+				c = Bandiere.ROSSO if float(y) / h < 1.0 - float(x) / w else Bandiere.NERO
+				if Geometry2D.is_point_in_polygon(Vector2(x, y), stella):
+					c = Color.WHITE
+			else:
+				c = Bandiere.GIALLO if y >= h / 3 and y < 2 * h / 3 else Bandiere.VERDE
+				var p := Vector2(x - w / 2.0, y - h / 2.0)
+				if p.y > -4 and p.length() < 22 and (p + Vector2(0, 12)).length() > 20:
+					c = Color(0.45, 0.3, 0.1)
+			im.set_pixel(x, y, c)
+	var tx := ImageTexture.create_from_image(im)
+	tex_bandiera[parte] = tx
+	return tx
+
+func _bandiera(parte: String, grande: bool) -> Node3D:
+	var n := Node3D.new()
+	var asta := MeshInstance3D.new()
+	var cil := CylinderMesh.new()
+	cil.top_radius = 0.02
+	cil.bottom_radius = 0.025
+	cil.height = 1.1 if grande else 0.85
+	asta.mesh = cil
+	var ma := StandardMaterial3D.new()
+	ma.albedo_color = Color(0.35, 0.25, 0.15)
+	asta.material_override = ma
+	asta.position.y = cil.height / 2.0
+	n.add_child(asta)
+	var tela := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(0.7 if grande else 0.5, 0.42 if grande else 0.3)
+	pm.subdivide_width = 12
+	pm.orientation = PlaneMesh.FACE_Z
+	tela.mesh = pm
+	if mat_shader == null:
+		mat_shader = Shader.new()
+		mat_shader.code = SHADER_BANDIERA
+	var sm := ShaderMaterial.new()
+	sm.shader = mat_shader
+	sm.set_shader_parameter("tex", _texture_bandiera(parte))
+	sm.set_shader_parameter("fase", randf() * 6.0)
+	tela.material_override = sm
+	tela.position = Vector3(pm.size.x / 2.0 + 0.012, cil.height - pm.size.y / 2.0 - 0.01, 0)
+	n.add_child(tela)
+	return n
+
+func parte_di(c: int) -> String:
+	if c < 0 or c >= P.get("g", []).size():
+		return ""
+	var pt: Dictionary = P.get("parti", {})
+	if pt.has(c):
+		return pt[c]
+	if c == int(P.get("pres", -1)):
+		return "p"
+	return "r" if P["g"][c]["r"] else "p"
+
+func _aggiorna_bandiere() -> void:
+	var vuole := {}
+	if int(P.get("fg", -1)) >= 0:
+		for u in P.get("un", []):
+			if u["a"] == "":
+				continue
+			var pt := parte_di(int(u["c"]))
+			if pt != "":
+				vuole["%s|%s" % [u["a"], pt]] = true
+		for a in Dati.CENTRI_POTERE:
+			var c := false
+			for k in vuole:
+				if k.begins_with(a + "|"):
+					c = true
+			if not c:
+				vuole[a + "|p"] = true
+	for k in bandiere.keys():
+		if not vuole.has(k):
+			bandiere[k].queue_free()
+			bandiere.erase(k)
+	for k in vuole:
+		if bandiere.has(k):
+			continue
+		var pz: PackedStringArray = k.split("|")
+		var a := pz[0]
+		var pc := Dati.CENTRI_POTERE.has(a)
+		var n := _bandiera(pz[1], pc)
+		var off := Vector2(-110, -170) + (Vector2(200, 0) if pz[1] == "r" else Vector2.ZERO)
+		n.position = px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]) + off)
+		radice.add_child(n)
+		bandiere[k] = n
+
+## bombardamenti: un aereo attraversa il tavolo e sgancia le bombe; la cannoniera spara tre colpi ad arco
+func bombarda_effetto(a: String, arma: String) -> void:
+	if radice == null or not Dati.AREE.has(a):
+		return
+	var b := px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1] + 40))
+	var e := {"tipo": arma, "b": b, "t": 0.0, "nodi": [], "scoppi": {}}
+	if arma == "aereo":
+		var aereo := _modello_aereo()
+		aereo.scale = Vector3.ONE * 2.0
+		radice.add_child(aereo)
+		e["nodi"].append(aereo)
+		for i in 6:
+			var bomba := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.06
+			sm.height = 0.15
+			bomba.mesh = sm
+			bomba.material_override = _mat_colore(Color(0.12, 0.12, 0.12))
+			bomba.visible = false
+			radice.add_child(bomba)
+			e["nodi"].append(bomba)
+	else:
+		for i in 3:
+			var palla := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.07
+			sm.height = 0.14
+			palla.mesh = sm
+			palla.material_override = _mat_colore(Color(0.15, 0.13, 0.12))
+			palla.visible = false
+			radice.add_child(palla)
+			e["nodi"].append(palla)
+	scene.append(e)
+
+func _mat_colore(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.7
+	return m
+
+func _modello_aereo() -> Node3D:
+	var n := Node3D.new()
+	var verde := _mat_colore(Color(0.36, 0.42, 0.32))
+	var parti := [[Vector3(0.9, 0.12, 0.12), Vector3.ZERO], [Vector3(0.22, 0.03, 1.1), Vector3(0.05, 0.0, 0)],
+		[Vector3(0.12, 0.02, 0.4), Vector3(-0.4, 0.0, 0)], [Vector3(0.12, 0.2, 0.02), Vector3(-0.4, 0.1, 0)]]
+	for p in parti:
+		var m := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = p[0]
+		m.mesh = bm
+		m.material_override = verde
+		m.position = p[1]
+		n.add_child(m)
+	for z in [-0.42, 0.42]:
+		var coc := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.04
+		cm.bottom_radius = 0.04
+		cm.height = 0.01
+		coc.mesh = cm
+		coc.material_override = _mat_colore(Color(0.8, 0.15, 0.1))
+		coc.position = Vector3(0.05, 0.02, z)
+		n.add_child(coc)
+	return n
+
+func _scene(d: float) -> void:
+	for e in scene:
+		e["t"] += d
+		var tt: float = e["t"]
+		var b: Vector3 = e["b"]
+		if e["tipo"] == "aereo":
+			var aereo: Node3D = e["nodi"][0]
+			var x := lerpf(b.x - 9.0, b.x + 9.0, tt / 3.0)
+			aereo.position = Vector3(x, 1.8, b.z)
+			for i in 6:
+				var t0 := 1.2 + i * 0.1
+				var bomba: MeshInstance3D = e["nodi"][i + 1]
+				var k := (tt - t0) / 0.45
+				var punto := b + Vector3((i - 2.5) * 0.18, 0, sin(i * 2.3) * 0.15)
+				bomba.visible = k > 0.0 and k < 1.0
+				if bomba.visible:
+					var da := Vector3(lerpf(b.x - 9.0, b.x + 9.0, t0 / 3.0), 1.7, b.z)
+					bomba.position = da.lerp(punto, k)
+				if k >= 1.0 and not e["scoppi"].has(i):
+					e["scoppi"][i] = true
+					_scoppio(punto)
+		else:
+			var g := px3(Vector2(Dati.POSTI_FUORI["cannoniera"][0], Dati.POSTI_FUORI["cannoniera"][1]))
+			for i in 3:
+				var t0 := i * 0.3
+				var k := (tt - t0) / 1.0
+				var palla: MeshInstance3D = e["nodi"][i]
+				var punto := b + Vector3((i - 1) * 0.25, 0, (i % 2) * 0.12)
+				palla.visible = k > 0.0 and k < 1.0
+				if palla.visible:
+					palla.position = g.lerp(punto, k) + Vector3(0, sin(PI * k) * 2.0, 0)
+				if tt > t0 and not e["scoppi"].has("b%d" % i):
+					e["scoppi"]["b%d" % i] = true
+					_scoppio(g + Vector3(-0.2, 0.05, 0), 0.5)
+				if k >= 1.0 and not e["scoppi"].has(i):
+					e["scoppi"][i] = true
+					_scoppio(punto)
+	for e in scene.filter(func(e): return e["t"] >= 3.4):
+		for nd in e["nodi"]:
+			nd.queue_free()
+	scene = scene.filter(func(e): return e["t"] < 3.4)
+
+func _scoppio(p: Vector3, scala := 1.0) -> void:
+	var n := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = 0.28 * scala
+	s.height = 0.56 * scala
+	n.mesh = s
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.55, 0.12)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	n.material_override = m
+	n.position = p + Vector3(0, 0.08, 0)
+	radice.add_child(n)
+	lampi.append([n, 0.0])
 
 func _mat_tex(p: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -211,6 +456,7 @@ func aggiorna(p: Dictionary) -> void:
 	pile = nuove
 	_fuori_mappa()
 	_segnalini()
+	_aggiorna_bandiere()
 
 func _fuori_mappa() -> void:
 	for k in segnalini.keys():
@@ -305,6 +551,7 @@ func lampo(a: String, colore := Color(1, 0.4, 0.1)) -> void:
 
 func _process(d: float) -> void:
 	t += d
+	_scene(d)
 	for k in pile:
 		var x: Dictionary = pile[k]
 		var nn: Node3D = x["n"]

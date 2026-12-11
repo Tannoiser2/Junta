@@ -21,6 +21,12 @@ var trascinato := false
 var t := 0.0
 var font: Font
 var adattata := false
+var scene: Array = []   # effetti sulla mappa: {tipo: aereo|cannone, a: area, t}
+
+## bombardamento: un aereo passa sopra l'area e sgancia le bombe, oppure la cannoniera spara tre colpi
+func bombarda_effetto(a: String, arma: String) -> void:
+	if Dati.AREE.has(a):
+		scene.append({"tipo": "aereo" if arma == "aereo" else "cannone", "a": a, "t": 0.0, "sp": randf_range(-1, 1)})
 
 func _ready() -> void:
 	clip_contents = true
@@ -68,7 +74,11 @@ func _process(d: float) -> void:
 	for l in lampi:
 		l[1] += d
 	lampi = lampi.filter(func(l): return l[1] < 1.2)
-	if muove or not lampi.is_empty() or not evid.is_empty():
+	for e in scene:
+		e["t"] += d
+	scene = scene.filter(func(e): return e["t"] < 3.6)
+	var golpe: bool = int(P.get("fg", -1)) >= 0
+	if muove or not lampi.is_empty() or not evid.is_empty() or not scene.is_empty() or golpe:
 		queue_redraw()
 
 var _bersagli := {}
@@ -144,6 +154,13 @@ func _draw() -> void:
 		var id0: int = x[3][0]
 		var p: Vector2 = vis.get(id0, x[0])
 		_pedina(p, x[1], int(x[2]), x[3].size(), pres)
+	if int(P.get("fg", -1)) >= 0:
+		_bandiere()
+	for e in scene:
+		if e["tipo"] == "aereo":
+			_aereo(e)
+		else:
+			_cannone(e)
 	# fuori mappa
 	var un: Array = P.get("un", [])
 	var golpe: bool = int(P.get("fg", -1)) >= 0
@@ -159,6 +176,109 @@ func _draw() -> void:
 			var col := Color(1, 1, 1, 1.0 if i < int(P.get("aerei", 3)) else 0.25)
 			draw_texture_rect(ped["attacco_aereo"], Rect2(Vector2(q[0], q[1]) - Vector2(56, 56), Vector2(112, 112)), false, col)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## da che parte sta chi comanda (alla fine conta la dichiarazione, durante il Golpe chi si è ribellato)
+func parte_di(c: int) -> String:
+	if c < 0 or c >= P.get("g", []).size():
+		return ""
+	var pt: Dictionary = P.get("parti", {})
+	if pt.has(c):
+		return pt[c]
+	if c == int(P.get("pres", -1)):
+		return "p"
+	return "r" if P["g"][c]["r"] else "p"
+
+## sopra ogni area con truppe sventola la bandiera di chi c'è; sui centri di potere vuoti quella del Presidente
+func _bandiere() -> void:
+	var per_area := {}
+	for u in P.get("un", []):
+		if u["a"] == "":
+			continue
+		var pt := parte_di(int(u["c"]))
+		if pt == "":
+			continue
+		if not per_area.has(u["a"]):
+			per_area[u["a"]] = {}
+		per_area[u["a"]][pt] = true
+	for a in Dati.CENTRI_POTERE:
+		if not per_area.has(a):
+			per_area[a] = {"p": true}
+	for a in per_area:
+		var base := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]) + Vector2(-90, -230)
+		var parti_: Array = per_area[a].keys()
+		parti_.sort()
+		var pc := Dati.CENTRI_POTERE.has(a)
+		var w := 190.0 if pc else 140.0
+		var h := w * 0.6
+		for i in parti_.size():
+			var q := base + Vector2(i * (w + 40), 0)
+			draw_line(q + Vector2(4, 8), q + Vector2(4, h * 2.4 + 8), Color(0, 0, 0, 0.3), 8.0)
+			draw_line(q, q + Vector2(0, h * 2.4), Color(0.32, 0.22, 0.14), 7.0)
+			draw_circle(q, 8, Color(0.85, 0.7, 0.3))
+			Bandiere.disegna(self, q + Vector2(3, 2), w, h, parti_[i], 0.95, t + q.x * 0.001)
+		if pc and parti_.size() == 2:
+			draw_string(font, base + Vector2(-10, -16), "CONTESO", HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color(0.8, 0.1, 0.06))
+
+func _bersaglio(e: Dictionary) -> Vector2:
+	return Vector2(Dati.AREE[e["a"]]["p"][0], Dati.AREE[e["a"]]["p"][1]) + Vector2(0, 40)
+
+func _esplosione(c: Vector2, k: float, r: float) -> void:
+	if k <= 0.0 or k >= 1.0:
+		return
+	draw_circle(c, r * (0.4 + k), Color(0.25, 0.22, 0.2, 0.5 * (1.0 - k)))
+	draw_circle(c, r * (0.2 + 0.8 * k), Color(1.0, 0.55, 0.1, 0.85 * (1.0 - k)))
+	draw_circle(c, r * 0.5 * (1.0 - k), Color(1.0, 0.95, 0.6, 0.9 * (1.0 - k)))
+
+## l'aereo attraversa la mappa e sgancia le bombe sul bersaglio
+func _aereo(e: Dictionary) -> void:
+	var b := _bersaglio(e)
+	var tt: float = e["t"]
+	var k := tt / 3.0
+	var y := b.y - 420.0 + float(e["sp"]) * 80.0
+	var x := lerpf(b.x - 1700.0, b.x + 1700.0, k)
+	var p := Vector2(x, y)
+	# ombra a terra
+	_sagoma_aereo(p + Vector2(200, 420), Color(0, 0, 0, 0.28), 2.4)
+	_sagoma_aereo(p, Color(0.38, 0.42, 0.36), 2.4)
+	# bombe che cadono e scoppiano
+	for i in 6:
+		var t0 := 1.2 + i * 0.1
+		var cade := (tt - t0) / 0.45
+		var punto := b + Vector2((i - 2.5) * 90.0, sin(i * 2.3) * 70.0)
+		if cade > 0.0 and cade < 1.0:
+			var da := Vector2(lerpf(b.x - 1700.0, b.x + 1700.0, t0 / 3.0) , y + 30)
+			var q := da.lerp(punto, cade)
+			draw_circle(q, 22, Color(0.12, 0.12, 0.12))
+		_esplosione(punto, (tt - t0 - 0.45) / 1.1, 230.0)
+
+func _sagoma_aereo(p: Vector2, c: Color, s: float) -> void:
+	var f := PackedVector2Array([p + Vector2(130, 0) * s, p + Vector2(100, -18) * s, p + Vector2(-120, -14) * s, p + Vector2(-150, 0) * s, p + Vector2(-120, 14) * s, p + Vector2(100, 18) * s])
+	draw_colored_polygon(f, c)
+	draw_colored_polygon(PackedVector2Array([p + Vector2(30, -14) * s, p + Vector2(-10, -170) * s, p + Vector2(-50, -170) * s, p + Vector2(-30, -14) * s]), c.darkened(0.1))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(30, 14) * s, p + Vector2(-10, 170) * s, p + Vector2(-50, 170) * s, p + Vector2(-30, 14) * s]), c.darkened(0.1))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-110, -10) * s, p + Vector2(-140, -60) * s, p + Vector2(-160, -60) * s, p + Vector2(-145, -8) * s]), c)
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-110, 10) * s, p + Vector2(-140, 60) * s, p + Vector2(-160, 60) * s, p + Vector2(-145, 8) * s]), c)
+	if c.a > 0.5:
+		draw_circle(p + Vector2(-10, -100) * s, 8 * s, Color(0.8, 0.15, 0.1))
+		draw_circle(p + Vector2(-10, 100) * s, 8 * s, Color(0.8, 0.15, 0.1))
+
+## la cannoniera spara tre colpi: lampo alla bocca, proiettile ad arco, esplosione
+func _cannone(e: Dictionary) -> void:
+	var b := _bersaglio(e)
+	var g := Vector2(Dati.POSTI_FUORI["cannoniera"][0], Dati.POSTI_FUORI["cannoniera"][1])
+	var tt: float = e["t"]
+	for i in 3:
+		var t0 := i * 0.3
+		var k := (tt - t0) / 1.0
+		if tt > t0 and tt < t0 + 0.25:
+			draw_circle(g + Vector2(-60, -20), 110 * (1.0 - (tt - t0) / 0.25), Color(1, 0.85, 0.4, 0.9))
+		var punto := b + Vector2((i - 1) * 90.0, (i % 2) * 40.0)
+		if k > 0.0 and k < 1.0:
+			var q := g.lerp(punto, k) - Vector2(0, sin(PI * k) * 600.0)
+			draw_circle(q + Vector2(0, sin(PI * k) * 600.0 * 0.3), 10, Color(0, 0, 0, 0.25))
+			draw_circle(q, 24, Color(0.15, 0.13, 0.12))
+			draw_circle(q - (punto - g).normalized() * 18, 8, Color(0.6, 0.6, 0.6, 0.5))
+		_esplosione(punto, (tt - t0 - 1.0) / 1.0, 230.0)
 
 func _capo_uff(u: String) -> int:
 	for i in P.get("g", []).size():

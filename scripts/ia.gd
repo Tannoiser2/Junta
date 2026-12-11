@@ -132,6 +132,12 @@ func decidi(g: int, d: Dictionary) -> Variant:
 			return _plotone(g, o)
 		"rientro":
 			return "si" if r() < 0.35 else "no"
+		"rientro_golpe":
+			return "si" if r() < 0.3 else "no"
+		"permesso":
+			return "no" if nemico(g, int(d.get("chi", -1))) else "si"
+		"cedi":
+			return -1
 		"rientro_m":
 			return "si" if fid(g, int(d.get("chi", -1))) < 1.0 or r() < bastardo(g) else "no"
 	return primo(o)
@@ -448,7 +454,7 @@ func _luogo(g: int, d: Dictionary):
 	for h in m.n():
 		if h != g and fid(g, h) < -2.0:
 			nemici += 1
-	if s >= 8 and nemici >= 2 and not aperta and r() < 0.25 and cerca(o, "esilio:USA"):
+	if g != m.presidente and s >= 8 and nemici >= 2 and not aperta and r() < 0.25 and cerca(o, "esilio:USA"):
 		var amb: Array = Dati.aree_tipo("ambasciata")
 		return "esilio:" + amb[m.rng.randi_range(0, amb.size() - 1)]
 	return _estrai(pesi)
@@ -767,6 +773,8 @@ func _area(g: int, d: Dictionary):
 		var best = primo(o)
 		var bv := 99
 		for x in o:
+			if str(x["t"]).contains("permesso"):
+				continue
 			var dmin := 99
 			for c in Dati.CENTRI_POTERE:
 				dmin = mini(dmin, distanza(str(x["v"]), c))

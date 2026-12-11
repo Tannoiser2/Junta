@@ -13,6 +13,9 @@ signal dadi(valori: Array, chi: int, cosa: String)
 signal mossa(u: Array, da: String, a: String)
 signal colpo(area: String, colpiti: Array)
 signal finita(classifica: Array)
+signal incarico(g: int, ufficio: String)
+signal soldi_mossi(da: int, a: int, banconote: Array)   # -1 = mazzo degli aiuti / fondo; -2 = conto svizzero
+signal dichiarazione(g: int, parte: String)
 
 const LIMITE_MANO := 6
 
@@ -246,6 +249,7 @@ func paga(g: int, costo: int, a := -1) -> bool:
 			G[a]["soldi"].append(b)
 		else:
 			aiuti_usati += 1
+	soldi_mossi.emit(g, a, scelte)
 	return true
 
 # il gruppo di banconote che arriva almeno a «costo» con il minimo spreco
@@ -417,10 +421,11 @@ func turno() -> void:
 	for i in 8:
 		pescate.append(banconota())
 	G[presidente]["soldi"].append_array(pescate)
+	soldi_mossi.emit(-1, presidente, pescate)
 	nota("%s riceve gli aiuti allo sviluppo dall'estero (otto banconote coperte)." % nome(presidente))
 	annuncio.emit("Fase 3: aiuti dall'estero", "%s pesca otto banconote" % nome(presidente))
 	cambiato.emit()
-	await pausa(0.6)
+	await pausa(1.6)
 	# fase 4
 	fase = 4
 	cambiato.emit()
@@ -580,6 +585,7 @@ func gioca_carta_libera(g: int, c: String) -> void:
 			var b := banconota()
 			if b > 0:
 				G[g]["soldi"].append(b)
+				soldi_mossi.emit(-1, g, [b])
 			nota("%s riceve una donazione segreta del partito." % nome(g), "carta")
 		"ev_festa":
 			banca = "festa"
@@ -958,7 +964,9 @@ func assegna_uffici() -> void:
 		uffici[u] = g
 		conta[g] += 1
 		nota("%s nomina %s %s." % [nome(p), nome(g), Dati.NOMI_UFFICI[u]], "ufficio")
+		incarico.emit(g, u)
 		cambiato.emit()
+		await pausa(0.7)
 	# esiliati: il cugino prende uno degli uffici vacanti
 	await pausa(0.3)
 
@@ -981,7 +989,7 @@ func bilancio(pescate: Array) -> void:
 	if approvato:
 		nota("Il Bilancio è approvato (%d sì, %d no)." % [r["tot"]["si"], r["tot"]["no"]], "voto")
 		annuncio.emit("Bilancio approvato", "%d sì, %d no" % [r["tot"]["si"], r["tot"]["no"]])
-		_distribuisci(p, proposta)
+		await _distribuisci(p, proposta)
 		return
 	nota("Il Bilancio è respinto (%d sì, %d no)! C'è un pretesto per il Golpe." % [r["tot"]["si"], r["tot"]["no"]], "voto")
 	annuncio.emit("Bilancio respinto!", "Ora c'è un pretesto per il Golpe")
@@ -1015,7 +1023,7 @@ func bilancio(pescate: Array) -> void:
 		var r2 := await votazione("Budget alternativo", [opzione("si", "Approvato"), opzione("no", "Respinto")], p, true, true, "bilancio")
 		if r2["tot"]["si"] >= r2["tot"]["no"]:
 			nota("Il Budget alternativo è approvato.", "voto")
-			_distribuisci(alt, proposta2)
+			await _distribuisci(alt, proposta2)
 			return
 	# il Ministro può imporre il bilancio con la polizia
 	var m: int = uffici.get("ministro", -1)
@@ -1031,9 +1039,9 @@ func bilancio(pescate: Array) -> void:
 			annuncio.emit("La Polizia occupa il Parlamento!", "Il bilancio passa con la forza")
 			parla.emit(m, "Il Parlamento ha bisogno di... protezione.")
 			if str(v) == "p":
-				_distribuisci(p, proposta)
+				await _distribuisci(p, proposta)
 			else:
-				_distribuisci(alt, proposta2)
+				await _distribuisci(alt, proposta2)
 			polizia_in_parlamento = true
 			return
 	if alt >= 0:
@@ -1095,9 +1103,11 @@ func _distribuisci(p: int, proposta: Dictionary) -> void:
 		for b in d[i]:
 			G[p]["soldi"].erase(b)
 			G[gs[i]]["soldi"].append(b)
+		soldi_mossi.emit(p, int(gs[i]), d[i])
 	for g in gs:
 		ricevuto(int(g), p, int(proposta[g]))
 	cambiato.emit()
+	await pausa(1.8)
 
 func reazioni_bilancio(p: int, proposta: Dictionary) -> void:
 	# lascia parlare i giocatori (le IA minacciano o ringraziano): la logica sta in ia.gd
@@ -1116,14 +1126,21 @@ func scegli_luoghi() -> void:
 		var o := []
 		for l in Dati.LUOGHI:
 			o.append(opzione(l, Dati.NOMI_LUOGHI[l], {"img": "luoghi/" + l}))
-		if g != presidente:
-			for a in Dati.aree_tipo("ambasciata"):
-				o.append(opzione("esilio:" + a, "Esilio: " + Dati.AREE[a]["n"], {"img": "luoghi/esilio"}))
+		for a in Dati.aree_tipo("ambasciata"):
+			var et: String = ("Dimissioni ed esilio: " if g == presidente else "Esilio: ") + Dati.AREE[a]["n"]
+			o.append(opzione("esilio:" + a, et, {"img": "luoghi/esilio"}))
 		lista.append([g, {"tipo": "luogo", "t": "Dove passi il resto del turno? (Nessuno lo saprà fino agli attentati)", "opz": o, "banca": banca}])
 	var r := await chiedi_tutti(lista)
+	var dimesso := -1
 	for g in r:
 		var l := str(r[g])
-		if l.begins_with("esilio:") and g != presidente:
+		if l.begins_with("esilio:") and g == presidente:
+			dimesso = g
+			nota("%s SI DIMETTE da Presidente e fugge in esilio nella %s!" % [nome(g), Dati.AREE[l.substr(7)]["n"]], "presidente")
+			annuncio.emit("Il Presidente si dimette!", "%s fugge nella %s" % [nome(g), Dati.AREE[l.substr(7)]["n"]])
+			presidente = -1
+			cugino = ""
+		if l.begins_with("esilio:"):
 			G[g]["esilio"] = l.substr(7)
 			G[g]["luogo"] = "esilio"
 			nota("%s fugge in esilio nella %s!" % [nome(g), Dati.AREE[G[g]["esilio"]]["n"]], "esilio")
@@ -1135,6 +1152,8 @@ func scegli_luoghi() -> void:
 			G[g]["luogo"] = "casa"
 	nota("Tutte le famiglie hanno scelto dove passare il turno.")
 	cambiato.emit()
+	if dimesso >= 0:
+		await elezione("dimissioni", dopo(dimesso))
 
 func _cugino_vacanti() -> void:
 	pass
@@ -1257,6 +1276,7 @@ func assassinii() -> void:
 			"ass_paparazzo":
 				if preso:
 					var s := soldi(vit)
+					soldi_mossi.emit(vit, g, G[vit]["soldi"].duplicate())
 					for b in G[vit]["soldi"]:
 						G[g]["soldi"].append(b)
 					G[vit]["soldi"] = []
@@ -1362,8 +1382,10 @@ func uccidi(vit: int, assassino: int) -> void:
 		scarta(vit, c)
 	if assassino >= 0 and G[assassino]["vivo"]:
 		G[assassino]["soldi"].append_array(G[vit]["soldi"])
+		soldi_mossi.emit(vit, assassino, G[vit]["soldi"].duplicate())
 	else:
 		aiuti_usati += G[vit]["soldi"].size()
+		soldi_mossi.emit(vit, -1, G[vit]["soldi"].duplicate())
 	G[vit]["soldi"] = []
 	pretesto = true
 	morte.emit(vit)
@@ -1423,6 +1445,8 @@ func operazioni_banca() -> void:
 		for b in dep:
 			G[g]["soldi"].erase(b)
 			G[g]["conto"].append(b)
+		if not dep.is_empty():
+			soldi_mossi.emit(g, -2, dep)
 		var prel := int(r.get("prel", 0))
 		var preso := []
 		if prel > 0 and dep.is_empty():
@@ -1430,6 +1454,8 @@ func operazioni_banca() -> void:
 			for b in preso:
 				G[g]["conto"].erase(b)
 				G[g]["soldi"].append(b)
+			if not preso.is_empty():
+				soldi_mossi.emit(-2, g, preso)
 		if not dep.is_empty():
 			nota("%s deposita %d banconote in Svizzera." % [nome(g), dep.size()], "banca")
 		elif not preso.is_empty():
@@ -1437,6 +1463,7 @@ func operazioni_banca() -> void:
 		else:
 			nota("%s esce dalla banca senza fare operazioni." % nome(g), "banca")
 		cambiato.emit()
+		await pausa(1.0)
 
 # ================================================================== GOLPE
 func forse_golpe() -> bool:
@@ -1575,6 +1602,7 @@ func golpe(g: int) -> void:
 			u.erase("rit")
 		cambiato.emit()
 		annuncio.emit("Golpe: fase %d di 6" % f, "Movimento e combattimento")
+		await rientri_golpe()
 		var primo_ := dopo(g, f)
 		await fase_movimento(false, ordine_da(primo_))
 		await combattimento(false)
@@ -1582,16 +1610,21 @@ func golpe(g: int) -> void:
 	cambiato.emit()
 	# scelta della fazione
 	annuncio.emit("Scelta della fazione", "Presidente o Ribelli? Si decide ora")
+	await pausa(1.0)
 	for h in ordine_da(g):
 		if not attivo(h):
 			continue
 		if h == presidente:
 			parti[h] = "p"
+			dichiarazione.emit(h, "p")
+			await pausa(1.2)
 			continue
 		var v = await chiedi(h, {"tipo": "fazione", "t": "Il Golpe è finito. Da che parte stai?", "opz": [opzione("r", "Con i Ribelli", {"img": "ruoli/primo_ribelle"}), opzione("p", "Con il Presidente", {"img": "ruoli/presidente"})], "centri": controllo_centri_previsto()})
 		parti[h] = "r" if str(v) == "r" else "p"
 		nota("%s si schiera %s." % [nome(h), "con i Ribelli" if parti[h] == "r" else "con il Presidente"], "golpe")
+		dichiarazione.emit(h, parti[h])
 		cambiato.emit()
+		await pausa(1.4)
 	# voto truccato
 	for h in n():
 		if attivo(h) and G[h]["mano"].has("inf_voto_truccato") and giocatori_in("PAR") == [h]:
@@ -1638,6 +1671,15 @@ func azioni_golpe(g: int, ribellione: bool, mosso: bool) -> Array:
 	if uffici.get("ammiraglio", -1) == g or (cugino == "ammiraglio" and g == presidente):
 		if not sbarcati and attivo(g):
 			o.append(opzione("marines", "Sbarca i Marines", {"img": "pedine/marines"}))
+	if not ribellione:
+		var mie_aree := {}
+		for u in unita:
+			if u["a"] != "" and capo(u) == g:
+				mie_aree[u["a"]] = true
+		for a in mie_aree:
+			o.append(opzione("cedi:" + a, "Cedi le unità di " + Dati.AREE[a]["n"]))
+		if g != presidente:
+			o.append(opzione("esilio", "Fuggi in esilio in un'ambasciata", {"img": "luoghi/esilio"}))
 	for c in G[g]["mano"]:
 		var d: Dictionary = Dati.CARTE[c]
 		if d["k"] == "gol" and not d.get("inizio", false) and requisiti_ok(g, c):
@@ -1695,8 +1737,53 @@ func turno_golpe(g: int, ribellione: bool) -> void:
 				storia.append({"e": "mossa", "f": fase_golpe, "id": [_id_tipo("marines")], "da": "", "a": a})
 		elif s.begins_with("carta:"):
 			await carta_golpe(g, s.substr(6), ribellione)
+		elif s.begins_with("cedi:"):
+			await cedi_unita(g, s.substr(5))
+		elif s == "esilio":
+			var a := await scegli_area(g, "In quale ambasciata ti rifugi?", Dati.aree_tipo("ambasciata"))
+			G[g]["esilio"] = a
+			G[g]["luogo"] = "esilio"
+			nota("%s abbandona le sue truppe e fugge nella %s!" % [nome(g), Dati.AREE[a]["n"]], "esilio")
+			annuncio.emit("Fuga in esilio!", "%s si rifugia nella %s: le sue unità restano senza comandante" % [nome(g), Dati.AREE[a]["n"]])
+			cambiato.emit()
+			return
 		cambiato.emit()
 		await pausa(0.3)
+
+## cede tutte le sue unità di un'area a un altro giocatore (non conta come movimento)
+func cedi_unita(g: int, a: String) -> void:
+	var mie := unita.filter(func(u): return u["a"] == a and capo(u) == g)
+	if mie.is_empty():
+		return
+	var o := []
+	for h in n():
+		if h != g and attivo(h):
+			o.append(opzione(h, nome(h), {"fam": G[h]["fam"]}))
+	o.append(opzione(-1, "Annulla"))
+	var v = await chiedi(g, {"tipo": "cedi", "t": "A chi cedi le %d unità di %s?" % [mie.size(), Dati.AREE[a]["n"]], "opz": o})
+	var h := int(v) if str(v).is_valid_int() else -1
+	if h < 0 or h >= n() or h == g or not attivo(h):
+		return
+	for u in mie:
+		u["p"] = h
+	nota("%s cede %d unità di %s a %s." % [nome(g), mie.size(), Dati.AREE[a]["n"], nome(h)], "golpe")
+	parla.emit(g, "Sono tue. Usale bene.")
+	storia.append({"e": "cedute", "f": fase_golpe, "a": a, "p": h})
+	cambiato.emit()
+
+## chi è in esilio può rientrare durante il Golpe con un salvacondotto: il Ministro non può farlo eliminare
+func rientri_golpe() -> void:
+	for g in n():
+		if G[g]["esilio"] == "" or not G[g]["vivo"]:
+			continue
+		var v = await chiedi(g, {"tipo": "rientro_golpe", "t": "C'è un Golpe! Rientri dall'esilio con un salvacondotto? (nessuno può ucciderti al rientro)",
+			"opz": [opzione("si", "Rientro e combatto"), opzione("no", "Resto al sicuro")]})
+		if str(v) == "si":
+			G[g]["esilio"] = ""
+			G[g]["luogo"] = "qg"
+			nota("%s rientra dall'esilio con un salvacondotto e riprende il comando delle sue unità." % nome(g), "esilio")
+			annuncio.emit("Salvacondotto!", nome(g) + " rientra nel pieno del Golpe")
+			cambiato.emit()
 
 func _id_tipo(t: String) -> int:
 	for u in unita:
@@ -1922,7 +2009,7 @@ func combattimento(ribellione: bool) -> void:
 			nota("%s: %s su %s contro %s - %d colpi." % [nome(g), "la Cannoniera spara" if arma[0] == "cannoniera" else "attacco aereo", Dati.AREE[a]["n"], nome(h), colpi], "fuoco")
 			storia.append({"e": "bombarda", "f": fase_golpe, "a": a, "arma": arma[0]})
 			bombarda.emit(a, arma[0])
-			await pausa(0.9)
+			await pausa(2.6 if arma[0] == "aereo" else 1.8)
 			await perdite(h, a, colpi)
 			cambiato.emit()
 	# battaglie area per area
@@ -2048,25 +2135,57 @@ func ritirata(h: int, a: String) -> void:
 	var mie := unita_in(a).filter(func(u): return capo(u) == h)
 	if mie.is_empty():
 		return
-	var ok := []
+	var libere := []
+	var occupate := []
 	for b in Dati.adiacenti(a):
 		var altri := giocatori_in(b).filter(func(k): return k != h)
 		if altri.is_empty():
-			ok.append(b)
-	if ok.is_empty():
+			libere.append(b)
+		else:
+			occupate.append(b)
+	var dest := ""
+	var tentativi := 0
+	while dest == "" and tentativi < 4:
+		tentativi += 1
+		var o := []
+		for b in libere:
+			o.append(opzione(b, Dati.AREE[b]["n"]))
+		for b in occupate:
+			o.append(opzione(b, Dati.AREE[b]["n"] + " (serve il permesso)", {"area": b}))
+		if o.is_empty():
+			break
+		var v = await chiedi(h, {"tipo": "area", "t": "Devi ritirarti da %s: dove vai?" % Dati.AREE[a]["n"], "opz": o, "mappa": true})
+		var b := str(v) if _in_opz(o, str(v)) else str(o[0]["v"])
+		if libere.has(b):
+			dest = b
+			break
+		# chi occupa quell'area deve dare il permesso
+		var ok := true
+		for k in giocatori_in(b):
+			if k == h:
+				continue
+			var r = await chiedi(k, {"tipo": "permesso", "t": "%s vuole ritirarsi a %s, dove ci sono le tue unità. Lo accogli?" % [nome(h), Dati.AREE[b]["n"]],
+				"opz": [opzione("si", "Sì, entri pure"), opzione("no", "No, arrangiati")], "chi": h})
+			if str(r) != "si":
+				ok = false
+				nota("%s nega a %s la ritirata a %s." % [nome(k), nome(h), Dati.AREE[b]["n"]], "mossa")
+				break
+		occupate.erase(b)
+		if ok:
+			dest = b
+	if dest == "":
 		for u in mie:
 			unita.erase(u)
 		nota("%s non ha dove ritirarsi da %s: le sue unità sono eliminate." % [nome(h), Dati.AREE[a]["n"]], "fuoco")
 		colpo.emit(a, mie.map(func(u): return u["id"]))
 		return
-	var b := await scegli_area(h, "Devi ritirarti da %s: dove vai?" % Dati.AREE[a]["n"], ok)
 	var ids := []
 	for u in mie:
-		u["a"] = b
+		u["a"] = dest
 		ids.append(u["id"])
-	nota("%s si ritira da %s a %s." % [nome(h), Dati.AREE[a]["n"], Dati.AREE[b]["n"]], "mossa")
-	mossa.emit(ids, a, b)
-	storia.append({"e": "mossa", "f": fase_golpe, "id": ids, "da": a, "a": b})
+	nota("%s si ritira da %s a %s." % [nome(h), Dati.AREE[a]["n"], Dati.AREE[dest]["n"]], "mossa")
+	mossa.emit(ids, a, dest)
+	storia.append({"e": "mossa", "f": fase_golpe, "id": ids, "da": a, "a": dest})
 
 # ------------------------------------------------------------------ fase 9
 func conseguenze_golpe() -> void:

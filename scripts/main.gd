@@ -49,6 +49,10 @@ var replay := {}
 var gioc_posti: Array = []   # g -> {tipo: ia|schermo|tel, slot, uid}
 
 var radice: Control
+var effetti: Effetti
+var rett_g := {}            # g -> riquadro del pannello (per far volare carte e soldi)
+var rett_mappa := Rect2()
+var fg_prima := -1
 var m2d: Mappa2D
 var m3d: Mappa3D
 var font_t: Font
@@ -76,6 +80,9 @@ func _ready() -> void:
 	radice = Control.new()
 	add_child(radice)
 	radice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	effetti = Effetti.new()
+	add_child(effetti)
+	effetti.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	par = rete.parametri()
 	if not rete.web:
 		for a in OS.get_cmdline_user_args():
@@ -469,7 +476,8 @@ func _nuovo_motore() -> void:
 	motore.cambiato.connect(func():
 		sporco = true
 		versione += 1
-		_controlla_tutor())
+		_controlla_tutor()
+		_sfilata())
 	motore.dadi.connect(func(v, chi, cosa):
 		ultimi_dadi = v
 		dadi_chi = chi
@@ -480,13 +488,80 @@ func _nuovo_motore() -> void:
 		m2d.lampo(a)
 		m3d.lampo(a))
 	motore.bombarda.connect(func(a, arma):
-		m2d.lampo(a, Color(1, 0.8, 0.2))
-		m3d.lampo(a, Color(1, 0.8, 0.2)))
+		m2d.bombarda_effetto(a, arma)
+		m3d.bombarda_effetto(a, arma)
+		rete.suono("aereo" if arma == "aereo" else "cannone"))
+	motore.battaglia_inizio.connect(func(_a): rete.suono("spari"))
+	motore.incarico.connect(func(g, u):
+		effetti.vola_carta("ruoli/" + u, _punto(motore.presidente), _punto(g))
+		rete.suono("volo"))
+	motore.soldi_mossi.connect(_soldi_mossi)
+	motore.dichiarazione.connect(func(g, pt):
+		effetti.dichiara(g, pt)
+		rete.suono("ribelle" if pt == "r" else "si"))
 	motore.finita.connect(_finita)
 	motore.inizio_round.connect(_salva)
 	diario = []
 	domande_schermo = []
 	tutor_visti = {}
+
+## dove sta sullo schermo un giocatore (centro del suo pannello); -1 = gli aiuti che arrivano dall'estero
+func _punto(g: int) -> Vector2:
+	if rett_g.has(g):
+		return rett_g[g].get_center()
+	return Vector2(rett_mappa.get_center().x, rett_mappa.position.y + 20)
+
+func _punto_svizzera(g: int) -> Vector2:
+	if rett_g.has(g):
+		var r: Rect2 = rett_g[g]
+		return r.position + Vector2(r.size.x * 0.75, 86)
+	return _punto(-1)
+
+func _soldi_mossi(da: int, a: int, banconote: Array) -> void:
+	if banconote.is_empty():
+		return
+	var p0: Vector2
+	var p1: Vector2
+	if da == -2:
+		p0 = _punto_svizzera(a)
+		p1 = _punto(a)
+	elif a == -2:
+		p0 = _punto(da)
+		p1 = _punto_svizzera(da)
+	else:
+		p0 = _punto(da)
+		p1 = _punto(a) if a >= 0 else Vector2(rett_mappa.get_center().x, rett_mappa.position.y + 20)
+	effetti.vola_soldi(banconote.size(), p0, p1)
+	rete.suono("soldi")
+
+## alla fine del Golpe i personaggi si mettono in fila e si dichiarano, uno dopo l'altro
+func _sfilata() -> void:
+	var fg := motore.fase_golpe
+	if fg == 7 and fg_prima != 7:
+		var gente := []
+		for h in motore.ordine_da(maxi(motore.leader, 0)):
+			if not motore.attivo(h):
+				continue
+			var x := {"g": h, "nome": motore.nome(h), "parte": "", "t": 0.0}
+			if h == motore.presidente:
+				x["img"] = "ruoli/presidente"
+				x["img2"] = "ruoli/presidente"
+			else:
+				var uf := motore.uffici_di(h)
+				uf.sort_custom(func(p, q): return p.begins_with("generale") and not q.begins_with("generale"))
+				if uf.is_empty():
+					x["img"] = "famiglie/" + motore.G[h]["fam"]
+					x["img2"] = "ruoli/primo_ribelle"
+				else:
+					x["img"] = "ruoli/" + uf[0]
+					x["img2"] = "ruoli/primo_ribelle" if h == motore.leader else "ruoli/" + uf[0] + "_ribelle"
+			gente.append(x)
+		effetti.zona = rett_mappa
+		effetti.apri_sfilata(gente)
+		rete.suono("tamburo")
+	elif fg != 7 and fg_prima == 7:
+		effetti.chiudi_sfilata(3.0)
+	fg_prima = fg
 
 func inizia_partita() -> void:
 	var l := giocatori_sala()
@@ -505,7 +580,46 @@ func inizia_partita() -> void:
 
 func _avvia_motore() -> void:
 	await get_tree().process_frame
+	if par.has("prova_golpe"):
+		_prova_golpe()
+		return
+	if par.has("prova_effetti"):
+		_prova_effetti()
+		return
 	motore.gioca()
+
+## prova: aerei, cannoniera, carte e soldi che volano (per le foto)
+func _prova_effetti() -> void:
+	motore.presidente = 1
+	motore.prepara_unita()
+	motore.fase_golpe = 2
+	motore.cambiato.emit()
+	await get_tree().create_timer(1.0).timeout
+	motore.bombarda.emit("PAR", "aereo")
+	await get_tree().create_timer(3.4).timeout
+	motore.bombarda.emit("RAD", "cannoniera")
+	await get_tree().create_timer(2.4).timeout
+	motore.incarico.emit(3, "ministro")
+	motore.soldi_mossi.emit(1, 4, [1, 2, 3, 1, 2])
+
+## prova: si salta subito a un Golpe (per controllare effetti e animazioni)
+func _prova_golpe() -> void:
+	motore.presidente = 1
+	var k := 2
+	for u in Dati.UFFICI:
+		if k % motore.n() == 1:
+			k += 1
+		motore.uffici[u] = k % motore.n()
+		k += 1
+	motore.round_n = 1
+	for g in motore.n():
+		motore.G[g]["soldi"] = [2, 3, 1]
+		motore.G[g]["fiducia"][1] = -5.0
+	motore.fase = 8
+	motore.pretesto = true
+	await motore.golpe(int(par.get("prova_golpe", 2)) if str(par.get("prova_golpe", "")).is_valid_int() else 2)
+	motore.fase = 9
+	await motore.conseguenze_golpe()
 
 func io() -> int:
 	for g in gioc_posti.size():
@@ -591,6 +705,8 @@ func _tavolo(W: float, H: float) -> void:
 	radice.add_child(mappa)
 	mappa.position = Vector2(col, top)
 	mappa.size = Vector2(W - 2 * col, H - top - basso)
+	rett_mappa = Rect2(mappa.position, mappa.size)
+	effetti.zona = rett_mappa
 	mappa.aggiorna(P)
 	var d := domanda_attiva()
 	var aree_ev := []
@@ -649,6 +765,7 @@ func _barra(P: Dictionary, W: float, h: float) -> void:
 
 func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -> void:
 	var x_: Dictionary = P["g"][g]
+	rett_g[g] = Rect2(x, y, w, h)
 	var morto: bool = not x_["v"]
 	var c: Color = Dati.COLORI_FAMIGLIE[x_["f"]]
 	var fondo := CARTA if not morto else Color(0.55, 0.52, 0.48)
@@ -777,7 +894,7 @@ func _dado(x: float, y: float, s: float, v: int) -> void:
 	_et(radice, str(v), int(s * 0.62), INCH if v != 6 else CREMA, x, y + s * 0.08, s, font_t, true)
 
 func _annunci(x: float, y: float, w: float) -> void:
-	if annunci.is_empty():
+	if annunci.is_empty() or effetti.sfilata_attiva:
 		return
 	var a: Array = annunci[0]
 	var bw := minf(w - 40, 820.0)
@@ -1155,8 +1272,10 @@ func _passo_replay(d: float) -> void:
 				m3d.lampo(e["a"])
 				sporco = true
 			"bombarda":
-				m2d.lampo(e["a"], Color(1, 0.8, 0.2))
-				m3d.lampo(e["a"], Color(1, 0.8, 0.2))
+				m2d.bombarda_effetto(e["a"], e.get("arma", "aereo"))
+				m3d.bombarda_effetto(e["a"], e.get("arma", "aereo"))
+				replay["t"] = -1.2   # il tempo di vedere passare l'aereo, senza fermare il resto
+				return
 			"esito":
 				replay["titolo"] = "vincono i Ribelli!" if e["r"] else "il Presidente resiste!"
 				sporco = true
