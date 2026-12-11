@@ -127,7 +127,8 @@ function situazione() {
   if (g.e) st.push('<span class="rosso">IN ESILIO</span>');
   if (g.r) st.push('<span class="rosso">RIBELLE</span>');
   let h = `<div class="box"><div class="stato">${FASI[P.fase] || ''} - round ${P.r}${P.fg >= 0 ? ' - <b>GOLPE</b> fase ' + (P.fg === 0 ? 'di ribellione' : P.fg) : ''}</div>
-    <div class="stato">${st.join(' &middot; ') || 'Nessun incarico'}</div>`;
+    <div class="stato">${st.join(' &middot; ') || 'Nessun incarico'}</div>
+    <div class="voti">I tuoi voti: <b>${g.vt || 0}</b></div>`;
   const s = mio.soldi || [];
   h += `<div class="stato">In tasca: <b>${somma(s)} milioni</b> (${s.length} banconote) &middot; Svizzera: <b>${somma(mio.conto)} milioni</b></div>`;
   if (P.pret) h += '<div class="stato rosso">C\'è un pretesto per il Golpe</div>';
@@ -166,7 +167,7 @@ function altri() {
     if (!g.v) st.push('morto');
     if (g.e) st.push('esilio');
     if (g.r) st.push('ribelle');
-    h += `<div class="riga" style="margin:3px 0"><img src="${img('famiglie/' + g.f)}" style="max-width:32px"><span style="flex:3">${esc(g.n)}</span>
+    h += `<div class="riga" style="margin:3px 0"><img src="${img('famiglie/' + g.f)}" style="max-width:32px"><span style="flex:3">${esc(g.n)} <b class="vt">${g.vt || 0} voti</b></span>
       <span class="tenue" style="flex:5">${st.join(', ')} - tasca ${g.sb} banc., Svizzera ${g.cb}</span></div>`;
   });
   h += '</div>';

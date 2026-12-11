@@ -924,10 +924,16 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	# riga del nome: nome e, di seguito, la famiglia
 	var pxn := 22 if h > 120 else 19
 	var nome: String = x_["n"]
-	var nw := minf(font_t.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, pxn).x + 4, w - 40)
+	var nw := minf(font_t.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, pxn).x + 4, w - 150)
+	# i voti, bene in vista nell'angolo in alto a destra
+	var vt := int(x_.get("vt", 0))
+	var bw := 104.0
+	_riq(radice, x + w - bw - 6, y + 5, bw, 40, BANANA if vt > 0 else Color(0.8, 0.76, 0.66), INCH, 2, 8)
+	_et(radice, str(vt), 28, ROSSO if vt > 0 else LEGNO2, x + w - bw - 2, y + 4, 46, font_t, true)
+	_et(radice, "VOTI" if vt != 1 else "VOTO", 17, INCH, x + w - bw + 42, y + 14, 56, font_m)
 	_et(radice, nome, pxn, INCH, x + 16, y + 3, nw, font_t)
 	var fam: String = Dati.NOMI_FAMIGLIE[x_["f"]].replace("Famiglia ", "")
-	_et(radice, fam, pxn - 3, LEGNO2, x + 22 + nw, y + 7, w - nw - 30, font_m)
+	_et(radice, fam, pxn - 3, LEGNO2, x + 22 + nw, y + 7, w - nw - 140, font_m)
 	var top := y + pxn * 1.45 + 4
 	var hh := y + h - top - 4
 	# ritratto, appoggiato al fondo del box (le figure sono tagliate dalla balaustra della carta)
@@ -957,7 +963,7 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 	righe.append(["%d carte in mano" % int(x_["mano"]), LEGNO2])
 	if g < gioc_posti.size():
 		righe.append([{"schermo": "da questo schermo", "tel": "dal telefono", "ia": "giocatore finto"}.get(gioc_posti[g]["tipo"], ""), LEGNO2])
-	var ry := top
+	var ry := maxf(top, y + 50)
 	for r in righe:
 		if ry + 18 > y + h:
 			break
@@ -994,7 +1000,7 @@ func _giocatore(P: Dictionary, g: int, x: float, y: float, w: float, h: float) -
 		_et(radice, "«" + str(fumetti[g][0]) + "»", 17, INCH, x + w + 16, fy + 4, fw - 12, font_h, false, true, 56)
 	# chi deve ancora rispondere
 	if not motore.domande_di(g).is_empty():
-		_riq(radice, x + w - 20, y + 8, 14, 14, BANANA, INCH, 1, 7)
+		_riq(radice, x + w - 20, y + h - 20, 14, 14, BANANA, INCH, 1, 7)
 
 ## una figura scontornata alta quanto il riquadro e appoggiata al suo fondo
 func _ritratto_basso(nome: String, x: float, y: float, w: float, h: float, mod: Color) -> void:

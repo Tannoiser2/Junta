@@ -57,3 +57,6 @@ input { font-family: 'Macchina', monospace; font-size: 24px; width: 100%; paddin
 @keyframes pulsa { 50% { opacity: .55; } }
 .mappina { display: block; width: 100%; border-radius: 10px; border: 2px solid var(--banana); margin: 6px 0; touch-action: manipulation; background: #2a1a10; }
 .nota { font-family: 'Oswald', sans-serif; font-size: 15px; color: #d8c9a8; text-align: center; }
+.voti { font-family: 'Oswald', sans-serif; font-size: 20px; background: var(--banana); color: var(--inch); border-radius: 8px; padding: 4px 10px; margin: 6px 0; display: inline-block; }
+.voti b { font-size: 26px; color: #a3221a; }
+.vt { display: inline-block; background: var(--banana); color: var(--inch); border-radius: 6px; padding: 0 6px; font-size: 14px; }

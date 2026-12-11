@@ -104,6 +104,13 @@ func voti_uffici(g: int) -> int:
 		v += 1
 	return v
 
+## tutti i voti di un giocatore: incarichi (e Presidenza) più le carte influenza
+func voti_totali(g: int) -> int:
+	var v := voti_uffici(g)
+	for cid in G[g]["infl"]:
+		v += valore_infl(g, cid)
+	return v
+
 func ha_infl(g: int, cid: String) -> bool:
 	return G[g]["infl"].has(cid)
 
@@ -2315,7 +2322,7 @@ func pubblico() -> Dictionary:
 	for g in n():
 		var x: Dictionary = G[g]
 		gg.append({"n": x["nome"], "f": x["fam"], "tipo": x["tipo"], "mano": x["mano"].size(), "infl": x["infl"], "sb": x["soldi"].size(),
-			"cb": x["conto"].size(), "v": x["vivo"], "e": x["esilio"], "r": x["ribelle"], "u": uffici_di(g),
+			"cb": x["conto"].size(), "vt": voti_totali(g), "v": x["vivo"], "e": x["esilio"], "r": x["ribelle"], "u": uffici_di(g),
 			"l": x["luogo"] if (fase == 6 and rivelati) or (fase >= 7 and fase <= 9) else ""})
 	return {"r": round_n, "fase": fase, "fg": fase_golpe, "pres": presidente, "cug": cugino, "pret": pretesto, "banca": banca,
 		"sq": squadra_banca, "mazzo": mazzo.size(), "aiuti": aiuti.size(), "g": gg, "leader": leader, "parti": parti,
