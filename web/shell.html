@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#2a1a10">
+<title>Junta - il tavolo</title>
+<link rel="icon" href="img/famiglie/sigaro.webp">
+<style>
+@font-face { font-family: 'Pirata'; src: url('font/AlfaSlabOne-Regular.ttf'); }
+@font-face { font-family: 'Alegreya'; src: url('font/SpecialElite-Regular.ttf'); }
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #eedbb3; background: #2a1a10; overflow: hidden; touch-action: none; font-family: 'Alegreya', sans-serif; }
+#canvas { display: block; width: 100vw; height: 100vh; }
+#canvas:focus { outline: none; }
+#avvio { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  background: linear-gradient(rgba(30, 18, 10, .55), rgba(30, 18, 10, .88)), url('img/mappa_piccola.webp') center / cover; z-index: 10; text-align: center; padding: 20px; }
+#avvio h1 { font-family: 'Pirata', serif; font-size: min(120px, 11vw); margin: 0; color: #f9d433; text-shadow: 0 6px 18px #000; font-weight: normal; }
+#avvio p { font-size: 26px; margin: 0; max-width: 900px; }
+#avvio button { font-family: 'Pirata', serif; font-size: 44px; color: #eedbb3; background: #a8231a; border: 3px solid #f9d433;
+  border-radius: 10px; padding: 12px 48px; cursor: pointer; }
+#avvio button:active { transform: scale(.97); }
+#avvio .piccolo { font-size: 21px; color: #b9ad94; }
+#avvio a { color: #f9d433; }
+#stato { font-size: 22px; min-height: 30px; }
+#stato progress { width: 360px; height: 18px; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Il tuo browser non supporta i canvas.</canvas>
+<div id="avvio">
+  <h1>JUNTA</h1>
+  <p>Potere, intrighi, denaro e rivoluzioni nella Repubblica delle Banane.<br>Questo è il <b>tavolo</b>: aprilo sulla TV (o sull'iPad collegato alla TV). Ogni giocatore userà il proprio telefono.</p>
+  <button id="apri">APRI IL TAVOLO</button>
+  <p class="piccolo">Sei un giocatore? <a href="telefono.html">Entra dal telefono</a> con il codice che compare sulla TV.</p>
+  <div id="stato"></div>
+</div>
+<script src="js/vendor/qrcode.js"></script>
+<div id="versione" style="position:fixed;right:8px;bottom:4px;color:#6b6453;font-size:12px;z-index:11">versione __VERSIONE__</div>
+<script src="$GODOT_URL?v=__VERSIONE__"></script>
+<script type="module">
+import './js/ponte.js?v=__VERSIONE__';
+import { sbloccaAudio } from './js/suoni.js?v=__VERSIONE__';
+
+const GODOT_CONFIG = $GODOT_CONFIG;
+// ogni pubblicazione ha il suo numero: il browser non riusa la versione vecchia del gioco
+const VERSIONE = '__VERSIONE__';
+GODOT_CONFIG.mainPack = (GODOT_CONFIG.mainPack || 'index.pck') + '?v=' + VERSIONE;
+const engine = new Engine(GODOT_CONFIG);
+const stato = document.getElementById('stato');
+const q = new URLSearchParams(location.search);
+
+async function schermoAcceso() {
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* ok */ }
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') { try { await navigator.wakeLock.request('screen'); } catch (e) { /* ok */ } }
+  });
+}
+
+let partito = false;
+async function parti() {
+  if (partito) return;
+  partito = true;
+  sbloccaAudio(); schermoAcceso();
+  if (!q.has('noschermo')) {
+    const d = document.documentElement;
+    try { await (d.requestFullscreen || d.webkitRequestFullscreen)?.call(d); } catch (e) { /* ok */ }
+  }
+  const missing = Engine.getMissingFeatures({ threads: false });
+  if (missing.length) {
+    stato.textContent = 'Questo browser non riesce ad aprire il gioco: ' + missing.join(', ');
+    return;
+  }
+  stato.innerHTML = 'Preparo il tavolo... <progress id="pr"></progress>';
+  const pr = document.getElementById('pr');
+  try {
+    await engine.startGame({
+      onProgress(cur, tot) { if (cur > 0 && tot > 0) { pr.value = cur; pr.max = tot; } },
+    });
+    document.getElementById('avvio').remove();
+  } catch (e) {
+    console.error(e);
+    stato.textContent = 'Errore: ' + (e?.message || e);
+  }
+}
+document.getElementById('apri').addEventListener('click', parti);
+if (q.has('auto') || q.has('subito')) parti();
+</script>
+</body>
+</html>

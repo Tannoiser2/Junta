@@ -1,0 +1,57 @@
+/* Junta - il telefono del giocatore: un fascicolo riservato della Repubblica delle Banane */
+@font-face { font-family: 'Slab'; src: url('../font/AlfaSlabOne-Regular.ttf'); }
+@font-face { font-family: 'Macchina'; src: url('../font/SpecialElite-Regular.ttf'); }
+@font-face { font-family: 'Oswald'; src: url('../font/Oswald.ttf'); }
+@font-face { font-family: 'Mano'; src: url('../font/PatrickHand-Regular.ttf'); }
+:root { --carta: #efe4c8; --inch: #2a1f17; --legno: #3a2616; --legno2: #54351f; --banana: #f9d433; --rosso: #a8231a; --verde: #2a6b33; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #2a1a10; color: var(--carta); font-family: 'Macchina', monospace; font-size: 16px; }
+body { padding: max(8px, env(safe-area-inset-top)) 8px max(10px, env(safe-area-inset-bottom)); -webkit-tap-highlight-color: transparent; user-select: none; }
+#app { max-width: 720px; margin: 0 auto; }
+h1, h2 { font-family: 'Slab', serif; font-weight: normal; margin: 0; }
+.testata { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; border-bottom: 2px solid var(--banana); margin-bottom: 8px; }
+.testata h1 { color: var(--banana); font-size: 28px; text-shadow: 2px 2px 0 #000; flex: 1; }
+.testata img { width: 44px; height: 44px; }
+.chi { font-family: 'Oswald', sans-serif; font-size: 17px; text-align: right; }
+.tenue { color: #b8a888; font-size: 13px; }
+.box { background: rgba(0, 0, 0, .25); border: 2px solid var(--legno2); border-radius: 10px; padding: 10px; margin: 8px 0; }
+.box.oro { border-color: var(--banana); background: rgba(80, 50, 20, .45); }
+.carta { background: var(--carta); color: var(--inch); border-radius: 10px; padding: 10px; margin: 8px 0; border: 3px solid var(--legno2); }
+.centro { text-align: center; }
+.tit { color: var(--banana); font-size: 20px; margin-bottom: 6px; }
+button { font-family: 'Oswald', sans-serif; font-size: 18px; color: var(--carta); background: var(--legno2); border: 2px solid #a8893a; border-radius: 8px;
+  padding: 10px 12px; margin: 4px 0; width: 100%; cursor: pointer; }
+button:active { transform: scale(.97); }
+button.forte { background: var(--rosso); border-color: var(--banana); font-family: 'Slab', serif; font-size: 22px; }
+button.verde { background: var(--verde); border-color: var(--banana); }
+button:disabled { opacity: .45; }
+.riga { display: flex; gap: 6px; align-items: center; }
+.riga > * { flex: 1; }
+input { font-family: 'Macchina', monospace; font-size: 24px; width: 100%; padding: 10px; border-radius: 8px; border: 2px solid var(--banana); background: var(--carta); color: var(--inch); text-align: center; text-transform: none; }
+.domanda h2 { font-family: 'Oswald', sans-serif; font-size: 19px; color: var(--banana); margin-bottom: 8px; }
+.carte { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.carte .c { width: calc(33% - 6px); max-width: 150px; position: relative; text-align: center; }
+.carte .c img { width: 100%; border-radius: 8px; display: block; border: 3px solid transparent; }
+.carte .c.sel img { border-color: var(--banana); box-shadow: 0 0 12px var(--banana); }
+.carte .c .et { font-family: 'Oswald', sans-serif; font-size: 13px; color: var(--carta); }
+.carte .c .v { position: absolute; top: 4px; right: 4px; background: var(--banana); color: var(--inch); border-radius: 10px; padding: 0 6px; font-family: 'Oswald'; }
+.bottoni { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.bottoni button { margin: 0; }
+.soldi { display: flex; flex-wrap: wrap; gap: 4px; }
+.soldi img { width: 74px; border-radius: 4px; border: 3px solid transparent; }
+.soldi img.sel { border-color: var(--banana); }
+.mini { display: flex; flex-wrap: wrap; gap: 4px; }
+.mini img { width: 54px; border-radius: 5px; }
+.stato { font-family: 'Oswald', sans-serif; font-size: 17px; }
+.stato b { color: var(--banana); }
+.rosso { color: #ff7b6b; }
+.passo { display: grid; grid-template-columns: 1fr 44px 50px 44px; gap: 6px; align-items: center; font-family: 'Oswald'; margin: 4px 0; }
+.passo button { margin: 0; padding: 6px; }
+.passo .n { text-align: center; font-size: 22px; color: var(--banana); }
+.diario { font-family: 'Oswald', sans-serif; font-size: 14px; color: #d8c9a8; }
+.diario div { padding: 1px 0; border-bottom: 1px dotted #5a4430; }
+.consiglio { font-family: 'Mano', cursive; font-size: 18px; background: #fff8d8; color: var(--inch); border-radius: 8px; padding: 6px 10px; margin: 6px 0; border-left: 6px solid var(--verde); }
+.grande { position: fixed; inset: 0; background: rgba(0, 0, 0, .85); display: flex; align-items: center; justify-content: center; z-index: 9; }
+.grande img { max-width: 92vw; max-height: 86vh; border-radius: 12px; }
+.attesa { animation: pulsa 1.4s infinite; }
+@keyframes pulsa { 50% { opacity: .55; } }

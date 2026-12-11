@@ -1,0 +1,5 @@
+.godot/
+build/
+sorgenti/*.pdf
+sorgenti/*.ttsmod
+!ludoteca/

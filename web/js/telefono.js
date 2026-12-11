@@ -1,0 +1,391 @@
+// Junta - il telefono del giocatore: entra nella stanza, tiene in segreto mano, soldi e conto svizzero,
+// e risponde alle domande del gioco toccando le carte. Niente mappa: quella è sulla TV.
+// Le regole girano sulla TV: qui arrivano lo stato pubblico e, velati, i miei segreti e le mie domande.
+import { creaRete, RADICE, vela, svela } from './rete.js';
+import { sbloccaAudio, suona } from './suoni.js';
+
+const q = new URLSearchParams(location.search);
+const app = document.getElementById('app');
+const MAX = 7;
+let rete = null;
+let codice = (q.get('s') || '').toUpperCase().replace(/[^A-Z]/g, '');
+let uid = '';
+let nome = localStorage.getItem('junta_nome') || '';
+let slot = -1;
+let S = null;          // stato mandato dalla TV
+let mio = null;        // i miei segreti (mano, soldi, conto, domande)
+let io = -1;           // il mio posto nella partita
+let selFonti = [];
+let selEvento = '';
+let selSoldi = [];
+let bil = {};
+let destN = {};
+let domVista = -1;
+let inviate = {};
+let consigliSi = localStorage.getItem('junta_consigli') !== 'no';
+let ingrandita = '';
+let regala = { a: -1, q: 1 };
+
+const NOMI_UFF = { presidente: 'Presidente', ministro: 'Ministro degli Interni', ammiraglio: 'Ammiraglio', aviazione: 'Aviazione',
+  generale1: 'Generale 1ª Brigata', generale2: 'Generale 2ª Brigata', generale3: 'Generale 3ª Brigata' };
+const FASI = ['Elezione del primo Presidente', '1. Pescare carte', '2. Incarichi', '3. Aiuti dall\'estero', '4. Il Bilancio', '5. La località',
+  '6. Assassinii', '7. Attività bancaria', '8. Colpo di Stato', '9. Fine del round', 'Fine della partita'];
+const CONSIGLI = {
+  carta_libera: 'Le Influenze messe in gioco ora danno voti in ogni votazione. Le Donazioni danno subito una banconota.',
+  candidato: 'Chi non si candida difficilmente governa: il Presidente decide come spartire gli aiuti.',
+  elezione: 'Tocca le carte da usare (si illuminano), poi il candidato. Le carte Voto si consumano, le Influenze restano.',
+  bilancio: 'Approva se ti danno una parte ragionevole; bocciarlo crea un pretesto per il Golpe.',
+  ufficio: 'Ai fedeli i posti che contano: il Ministro ha la Squadra della Morte e può imporre il bilancio.',
+  luogo: 'Con molti soldi in tasca la Banca è l\'unico modo per salvarli... ed è proprio lì che ti cercano.',
+  attentato: 'Colpisci chi ha appena ricevuto molto: prendi tutti i soldi che ha in tasca.',
+  dove: 'Chi ha tante banconote in tasca spesso va in banca. Chi prepara un golpe va al Quartier Generale.',
+  banca: 'Deposita quasi tutto: tieni solo quello che serve per pagare gli assassini.',
+  golpe: 'Serve forza: le unità dei tuoi incarichi, le carte che portano gente in piazza e alleati veri.',
+  golpe_azione: 'Una sola pila si muove per fase. Paracadutisti, Marines e carte non contano come movimento.',
+  dest: 'Punta ai cinque Centri di Potere: Banca, Parlamento, Palazzo, Radio, Stazione Ferroviaria.',
+  fazione: 'Vince chi ha 3 centri di potere su 5: il bastardo sta con chi vince.',
+  plotone: 'Il fucilato ti dà tutti i soldi che ha in tasca.',
+};
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function img(n) { return `img/${n}.webp`; }
+function chiave() { return uid + ':' + codice; }
+function somma(a) { return (a || []).reduce((x, y) => x + Number(y), 0); }
+function testata() {
+  const g = S && S.P && io >= 0 ? S.P.g[io] : null;
+  const st = g ? `<img src="${img('famiglie/' + g.f)}" alt="">` : '';
+  return `<div class="testata">${st}<h1>JUNTA</h1><div class="chi">${esc(nome)}${codice ? '<br><span class="tenue">stanza ' + esc(codice) + '</span>' : ''}</div></div>`;
+}
+function atto(k, dati) {
+  if (slot < 0) return Promise.resolve();
+  return rete.push(`${RADICE}/${codice}/acts`, { s: slot, k, v: vela(JSON.stringify(dati), chiave()) });
+}
+
+// ------------------------------------------------------------------ ingresso
+function schermataCodice(msg = '') {
+  app.innerHTML = `${testata()}<div class="carta centro"><h2>Codice della stanza</h2>
+    <p>Scrivi le quattro lettere che vedi sulla TV.</p><input id="cod" maxlength="4" autocapitalize="characters" autocomplete="off">
+    <button class="forte" id="vai">ENTRA</button><p class="tenue">${esc(msg)}</p></div>`;
+  document.getElementById('vai').onclick = () => {
+    const c = document.getElementById('cod').value.toUpperCase().replace(/[^A-Z]/g, '');
+    if (c.length === 4) location.href = 'telefono.html?s=' + c + (q.get('rete') ? '&rete=' + q.get('rete') : '');
+  };
+}
+function schermataNome(msg = '') {
+  app.innerHTML = `${testata()}<div class="carta centro"><h2>Il nome della tua famiglia</h2>
+    <p>Come ti chiamano in Parlamento?</p><input id="nome" maxlength="12" value="${esc(nome)}" autocomplete="off">
+    <button class="forte" id="vai">ENTRA IN PARLAMENTO</button><p class="tenue">${esc(msg)}</p></div>`;
+  document.getElementById('vai').onclick = () => {
+    const n = document.getElementById('nome').value.trim().slice(0, 12);
+    if (!n) return;
+    nome = n;
+    localStorage.setItem('junta_nome', nome);
+    sbloccaAudio();
+    siediti();
+  };
+}
+async function siediti() {
+  const attuali = (await rete.get(`${RADICE}/${codice}/seats`)) || {};
+  for (let i = 0; i < MAX; i++) {
+    if (attuali[i]?.uid === uid) { slot = i; await rete.set(`${RADICE}/${codice}/seats/${i}`, { uid, name: nome }); disegna(); return; }
+  }
+  for (let i = 0; i < MAX; i++) {
+    if (attuali[i]) continue;
+    try {
+      await rete.set(`${RADICE}/${codice}/seats/${i}`, { uid, name: nome });
+      slot = i;
+      rete.set(`${RADICE}/${codice}/members/${uid}`, true).catch(() => {});
+      disegna();
+      return;
+    } catch (e) { /* posto appena preso: provo il successivo */ }
+  }
+  schermataNome('Il Parlamento è al completo (7 famiglie).');
+}
+
+// ------------------------------------------------------------------ sala d'attesa
+function sala() {
+  let h = `${testata()}<div class="carta"><h2>In Parlamento</h2>`;
+  for (const g of S.g || []) {
+    const tipo = { schermo: 'gioca dalla TV', tel: 'dal telefono', ia: 'giocatore finto' }[g.t] || '';
+    h += `<div class="riga" style="margin:4px 0"><img src="${img('famiglie/' + g.f)}" style="max-width:40px">
+      <span style="flex:4">${esc(g.n)}${g.t === 'tel' && g.s === slot ? ' (tu)' : ''}</span><span class="tenue" style="flex:3">${tipo}</span></div>`;
+  }
+  h += '</div><div class="box centro">Le famiglie si siedono. Quando ci siete tutti, la partita si avvia dalla TV (o da qui).</div>';
+  h += '<button class="forte" id="via">INIZIA LA PARTITA</button>';
+  app.innerHTML = h;
+  document.getElementById('via').onclick = () => { suona('tocca'); atto('via', {}); };
+}
+
+// ------------------------------------------------------------------ partita
+function situazione() {
+  const P = S.P;
+  const g = P.g[io];
+  let st = [];
+  if (P.pres === io) st.push('<b>PRESIDENTE</b>');
+  for (const u of g.u) st.push(NOMI_UFF[u] || u);
+  if (!g.v) st.push('<span class="rosso">MORTO (fino a fine round)</span>');
+  if (g.e) st.push('<span class="rosso">IN ESILIO</span>');
+  if (g.r) st.push('<span class="rosso">RIBELLE</span>');
+  let h = `<div class="box"><div class="stato">${FASI[P.fase] || ''} - round ${P.r}${P.fg >= 0 ? ' - <b>GOLPE</b> fase ' + (P.fg === 0 ? 'di ribellione' : P.fg) : ''}</div>
+    <div class="stato">${st.join(' &middot; ') || 'Nessun incarico'}</div>`;
+  const s = mio.soldi || [];
+  h += `<div class="stato">In tasca: <b>${somma(s)} milioni</b> (${s.length} banconote) &middot; Svizzera: <b>${somma(mio.conto)} milioni</b></div>`;
+  if (P.pret) h += '<div class="stato rosso">C\'è un pretesto per il Golpe</div>';
+  h += `<div class="stato">Banca: ${{ aperta: 'aperta', pranzo: 'chiusa per pranzo', ferie: 'chiusa per ferie', festa: 'giorno di festa' }[P.banca] || P.banca}</div></div>`;
+  return h;
+}
+function mano() {
+  const P = S.P;
+  const g = P.g[io];
+  let h = '<div class="box"><div class="tit">La tua mano</div><div class="carte">';
+  for (const c of mio.mano || []) h += `<div class="c" data-big="carte/${c}"><img src="${img('carte/' + c)}" alt=""></div>`;
+  if (!(mio.mano || []).length) h += '<div class="tenue">Nessuna carta</div>';
+  h += '</div>';
+  if (g.infl.length) {
+    h += '<div class="tit" style="margin-top:8px">Influenze in gioco</div><div class="mini">';
+    for (const c of g.infl) h += `<img data-big="carte/${c}" src="${img('carte/' + c)}" alt="">`;
+    h += '</div>';
+  }
+  const uff = [...g.u];
+  if (P.pres === io) uff.unshift('presidente');
+  if (uff.length) {
+    h += '<div class="tit" style="margin-top:8px">Incarichi</div><div class="mini">';
+    for (const u of uff) h += `<img data-big="ruoli/${u}" src="${img('ruoli/' + u)}" alt="">`;
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+function altri() {
+  const P = S.P;
+  let h = '<div class="box"><div class="tit">Le altre famiglie</div>';
+  P.g.forEach((g, i) => {
+    if (i === io) return;
+    const st = [];
+    if (P.pres === i) st.push('Presidente');
+    for (const u of g.u) st.push(NOMI_UFF[u]);
+    if (!g.v) st.push('morto');
+    if (g.e) st.push('esilio');
+    if (g.r) st.push('ribelle');
+    h += `<div class="riga" style="margin:3px 0"><img src="${img('famiglie/' + g.f)}" style="max-width:32px"><span style="flex:3">${esc(g.n)}</span>
+      <span class="tenue" style="flex:5">${st.join(', ')} - tasca ${g.sb} banc., Svizzera ${g.cb}</span></div>`;
+  });
+  h += '</div>';
+  // regalo di soldi
+  if ((mio.soldi || []).length) {
+    h += '<div class="box"><div class="tit">Regala soldi (accordi e mazzette)</div><div class="bottoni">';
+    P.g.forEach((g, i) => { if (i !== io) h += `<button data-dona="${i}" class="${regala.a === i ? 'verde' : ''}">${esc(g.n)}</button>`; });
+    h += `</div><div class="passo"><span>Milioni: </span><button data-dq="-1">-</button><span class="n">${regala.q}</span><button data-dq="1">+</button></div>
+      <button id="dona" ${regala.a >= 0 ? '' : 'disabled'}>Regala ${regala.q} milioni</button></div>`;
+  }
+  return h;
+}
+function diario() {
+  let h = '<div class="box diario"><div class="tit">Diario</div>';
+  for (const r of (S.log || []).slice(-6)) h += `<div>${esc(r)}</div>`;
+  return h + '</div>';
+}
+function consiglio(d) {
+  if (!consigliSi) return '';
+  const t = CONSIGLI[d.tipo] || '';
+  return t ? `<div class="consiglio">${esc(t)}</div>` : '';
+}
+
+// ------------------------------------------------------------------ domande
+function domanda(d) {
+  if (d.id !== domVista) {
+    domVista = d.id;
+    selFonti = []; selEvento = ''; bil = {}; destN = { ...(d.unita || {}) };
+    selSoldi = (d.soldi || []).map((x, i) => i);
+    suona('turno');
+    if (navigator.vibrate) navigator.vibrate(120);
+  }
+  let h = `<div class="box oro domanda"><h2>${esc(d.t)}</h2>${consiglio(d)}`;
+  if (d.fonti) h += votoUI(d);
+  else if (d.tipo === 'bilancio') h += bilancioUI(d);
+  else if (d.tipo === 'banca') h += bancaUI(d);
+  else if (d.tipo === 'dest') h += destUI(d);
+  else h += opzioniUI(d);
+  return h + '</div>';
+}
+function opzioniUI(d) {
+  const carte = d.opz.filter((o) => o.img);
+  const altre = d.opz.filter((o) => !o.img);
+  let h = '';
+  if (carte.length) {
+    h += '<div class="carte">';
+    carte.forEach((o, i) => {
+      // sotto la carta il testo solo se aggiunge qualcosa (costo, ambasciata...)
+      const utile = o.img === 'luoghi/esilio' || /[(:]/.test(o.t) || o.t.startsWith('Squadra');
+      h += `<div class="c" data-opz="${i}"><img src="${img(o.img)}" alt="">${utile ? `<div class="et">${esc(o.t)}</div>` : ''}</div>`;
+    });
+    h += '</div>';
+  }
+  if (altre.length) {
+    h += `<div class="${altre.length > 2 ? 'bottoni' : ''}">`;
+    d.opz.forEach((o, i) => { if (!o.img) h += `<button data-opz="${i}">${esc(o.t)}</button>`; });
+    h += '</div>';
+  }
+  return h;
+}
+function votoUI(d) {
+  let h = '<div class="carte">';
+  let tot = 0;
+  d.fonti.forEach((f) => {
+    const s = selFonti.includes(f.v);
+    if (s) tot += f.voti;
+    h += `<div class="c ${s ? 'sel' : ''}" data-fonte="${esc(f.v)}"><img src="${img(f.img)}" alt=""><span class="v">${f.voti}</span></div>`;
+  });
+  (d.eventi || []).forEach((e) => {
+    h += `<div class="c ${selEvento === e.v ? 'sel' : ''}" data-evento="${esc(e.v)}"><img src="${img(e.img)}" alt=""></div>`;
+  });
+  h += `</div><div class="stato centro">Voti scelti: <b>${tot}</b></div><div class="${d.opz.length > 2 ? 'bottoni' : ''}">`;
+  d.opz.forEach((o, i) => {
+    h += `<button data-voto="${i}" class="${selFonti.length ? 'forte' : ''}" ${selFonti.length ? '' : 'disabled'}>${esc(o.t)} (${(d.tot || {})[o.v] || 0})</button>`;
+  });
+  return h + '</div><button data-voto="-1">Mi astengo</button>';
+}
+function distribuibile(soldi, importi) {
+  const conta = [0, 0, 0, 0];
+  for (const b of soldi) conta[Number(b)]++;
+  const ord = [...importi].sort((a, b) => b - a);
+  function prova(k) {
+    if (k >= ord.length) return true;
+    const x = ord[k];
+    for (let c3 = Math.min(conta[3], Math.floor(x / 3)); c3 >= 0; c3--) {
+      const r3 = x - 3 * c3;
+      for (let c2 = Math.min(conta[2], Math.floor(r3 / 2)); c2 >= 0; c2--) {
+        const c1 = r3 - 2 * c2;
+        if (c1 <= conta[1]) {
+          conta[3] -= c3; conta[2] -= c2; conta[1] -= c1;
+          if (prova(k + 1)) { conta[3] += c3; conta[2] += c2; conta[1] += c1; return true; }
+          conta[3] += c3; conta[2] += c2; conta[1] += c1;
+        }
+      }
+    }
+    return false;
+  }
+  return prova(0);
+}
+function bilancioUI(d) {
+  const tasca = d.tasca || mio.soldi || [];
+  const c = [0, 0, 0, 0];
+  for (const b of tasca) c[Number(b)]++;
+  let h = `<div class="stato">In tasca: ${c[1]} da 1, ${c[2]} da 2, ${c[3]} da 3 = <b>${somma(tasca)} milioni</b></div>`;
+  let tot = 0;
+  for (const a of d.altri) {
+    const v = bil[a] || 0;
+    tot += v;
+    h += `<div class="passo"><span>${esc(S.P.g[a].n)}</span><button data-bil="${a}" data-d="-1">-</button><span class="n">${v}</span><button data-bil="${a}" data-d="1">+</button></div>`;
+  }
+  const importi = Object.values(bil).filter((x) => x > 0);
+  const ok = distribuibile(tasca, importi);
+  h += `<div class="stato">Promessi: <b>${tot}</b> - per te: <b>${somma(tasca) - tot}</b> ${ok ? '' : '<span class="rosso">(impossibile senza resto)</span>'}</div>`;
+  return h + `<button class="forte" id="proponi" ${ok ? '' : 'disabled'}>PROPONI IL BILANCIO</button>`;
+}
+function bancaUI(d) {
+  const s = d.soldi || [];
+  const dep = selSoldi.map((i) => s[i]);
+  let h = `<div class="stato">Tocca le banconote da depositare: <b>${somma(dep)} milioni</b>. Nel conto: <b>${somma(d.conto)}</b></div><div class="soldi">`;
+  s.forEach((v, i) => { h += `<img data-soldo="${i}" class="${selSoldi.includes(i) ? 'sel' : ''}" src="${img('soldi/' + v)}" alt="">`; });
+  h += `</div><button class="verde" id="deposita" ${dep.length ? '' : 'disabled'}>DEPOSITA IN SVIZZERA</button><button id="nodep">Non deposito</button>`;
+  if (somma(d.conto) > 0) h += '<div class="bottoni"><button data-prel="1">Preleva 1</button><button data-prel="3">Preleva 3</button></div>';
+  return h;
+}
+function destUI(d) {
+  let h = '';
+  for (const t of Object.keys(d.unita || {})) {
+    h += `<div class="passo"><span><img src="${img('pedine/' + t)}" style="width:34px;vertical-align:middle"> ${destN[t]}/${d.unita[t]}</span>
+      <button data-dn="${t}" data-d="-1">-</button><span class="n">${destN[t]}</span><button data-dn="${t}" data-d="1">+</button></div>`;
+  }
+  h += '<div class="bottoni">';
+  d.opz.forEach((o, i) => { h += `<button data-dest="${i}">${esc(o.t)}</button>`; });
+  return h + '</div>';
+}
+function rispondi(d, v) {
+  if (inviate[d.id]) return;
+  inviate[d.id] = true;
+  suona('carta');
+  atto('r', { q: d.id, v });
+  disegna();
+}
+
+// ------------------------------------------------------------------ disegno
+function disegna() {
+  if (!S) { app.innerHTML = `${testata()}<div class="box centro attesa">In attesa della TV...</div>`; return; }
+  if (slot < 0) { schermataNome(); return; }
+  if (S.fase === 'sala') { sala(); return; }
+  if (S.fase !== 'gioco' || !S.P) { app.innerHTML = `${testata()}<div class="box centro">La TV è nel menu.</div>`; return; }
+  io = -1;
+  for (const k of Object.keys(S.slot || {})) if (Number(S.slot[k]) === slot) io = Number(k);
+  if (io < 0) { app.innerHTML = `${testata()}<div class="box centro">Questa partita è già iniziata senza di te: guarda la TV!</div>`; return; }
+  try { mio = JSON.parse(svela(S.seg[String(io)] || '', chiave()) || '{}'); } catch (e) { mio = {}; }
+  let h = testata();
+  if (S.fine && S.fine.length) {
+    h += '<div class="carta"><h2>Fine della partita</h2>';
+    S.fine.forEach((c, i) => { h += `<div class="riga"><b style="flex:0 0 30px">${i + 1}.</b><span style="flex:3">${esc(c.nome)}</span><span>${c.conto} mil.</span></div>`; });
+    app.innerHTML = h + '</div>';
+    return;
+  }
+  const doms = (mio.dom || []).filter((d) => !inviate[d.id]);
+  if (doms.length) h += domanda(doms[0]);
+  else h += '<div class="box centro attesa">Tocca agli altri... guarda la TV.</div>';
+  h += situazione() + mano() + altri() + diario();
+  h += `<button id="cons">${consigliSi ? 'Nascondi i consigli' : 'Mostra i consigli'}</button>`;
+  if (ingrandita) h += `<div class="grande" id="grande"><img src="${img(ingrandita)}" alt=""></div>`;
+  app.innerHTML = h;
+  collega(doms[0]);
+}
+function collega(d) {
+  const $ = (s) => app.querySelectorAll(s);
+  $('[data-big]').forEach((e) => { e.onclick = () => { ingrandita = e.dataset.big; disegna(); }; });
+  const gr = document.getElementById('grande');
+  if (gr) gr.onclick = () => { ingrandita = ''; disegna(); };
+  const cons = document.getElementById('cons');
+  if (cons) cons.onclick = () => { consigliSi = !consigliSi; localStorage.setItem('junta_consigli', consigliSi ? 'si' : 'no'); disegna(); };
+  $('[data-dona]').forEach((e) => { e.onclick = () => { regala.a = Number(e.dataset.dona); disegna(); }; });
+  $('[data-dq]').forEach((e) => { e.onclick = () => { regala.q = Math.max(1, Math.min(somma(mio.soldi), regala.q + Number(e.dataset.dq))); disegna(); }; });
+  const dona = document.getElementById('dona');
+  if (dona) dona.onclick = () => { if (regala.a >= 0) { atto('dona', { a: regala.a, q: regala.q }); suona('si'); regala.a = -1; disegna(); } };
+  if (!d) return;
+  $('[data-opz]').forEach((e) => { e.onclick = () => rispondi(d, d.opz[Number(e.dataset.opz)].v); });
+  $('[data-fonte]').forEach((e) => { e.onclick = () => { const v = e.dataset.fonte; selFonti = selFonti.includes(v) ? selFonti.filter((x) => x !== v) : [...selFonti, v]; suona('tocca'); disegna(); }; });
+  $('[data-evento]').forEach((e) => { e.onclick = () => { selEvento = selEvento === e.dataset.evento ? '' : e.dataset.evento; disegna(); }; });
+  $('[data-voto]').forEach((e) => {
+    e.onclick = () => {
+      const i = Number(e.dataset.voto);
+      rispondi(d, i < 0 ? { o: '', f: [], e: selEvento } : { o: String(d.opz[i].v), f: selFonti, e: selEvento });
+    };
+  });
+  $('[data-bil]').forEach((e) => { e.onclick = () => { const a = e.dataset.bil; bil[a] = Math.max(0, (bil[a] || 0) + Number(e.dataset.d)); disegna(); }; });
+  const pr = document.getElementById('proponi');
+  if (pr) pr.onclick = () => { const r = {}; for (const a of Object.keys(bil)) if (bil[a] > 0) r[a] = bil[a]; rispondi(d, r); };
+  $('[data-soldo]').forEach((e) => { e.onclick = () => { const i = Number(e.dataset.soldo); selSoldi = selSoldi.includes(i) ? selSoldi.filter((x) => x !== i) : [...selSoldi, i]; disegna(); }; });
+  const dep = document.getElementById('deposita');
+  if (dep) dep.onclick = () => rispondi(d, { dep: selSoldi.map((i) => (d.soldi || [])[i]), prel: 0 });
+  const nd = document.getElementById('nodep');
+  if (nd) nd.onclick = () => rispondi(d, { dep: [], prel: 0 });
+  $('[data-prel]').forEach((e) => { e.onclick = () => rispondi(d, { dep: [], prel: Number(e.dataset.prel) }); });
+  $('[data-dn]').forEach((e) => { e.onclick = () => { const t = e.dataset.dn; destN[t] = Math.max(0, Math.min(d.unita[t], destN[t] + Number(e.dataset.d))); disegna(); }; });
+  $('[data-dest]').forEach((e) => { e.onclick = () => rispondi(d, { a: String(d.opz[Number(e.dataset.dest)].v), n: destN }); });
+}
+
+// ------------------------------------------------------------------ avvio
+async function avvio() {
+  if (!codice) { schermataCodice(); return; }
+  rete = creaRete();
+  try { uid = await rete.init(); } catch (e) { app.innerHTML = '<div class="box">Errore di rete: ' + esc(e?.message || e) + '</div>'; return; }
+  const host = await rete.get(`${RADICE}/${codice}/host`);
+  if (!host) { schermataCodice('Stanza non trovata: controlla il codice.'); return; }
+  const posti = (await rete.get(`${RADICE}/${codice}/seats`)) || {};
+  for (const k of Object.keys(posti)) if (posti[k]?.uid === uid) slot = Number(k);
+  rete.on(`${RADICE}/${codice}/game`, (v) => {
+    if (!v) return;
+    try { S = JSON.parse(v.d || '{}'); } catch (e) { return; }
+    // le domande già risposte spariscono da sole quando la TV le chiude
+    disegna();
+  });
+  if (slot < 0 && !nome) schermataNome();
+  else if (slot < 0) siediti();
+  else disegna();
+}
+avvio();
