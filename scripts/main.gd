@@ -542,6 +542,14 @@ func _nuovo_motore() -> void:
 		effetti.zona = rett_mappa
 		effetti.mostra_luoghi(righe))
 	motore.fine_attentati.connect(func(): effetti.chiudi_luoghi())
+	motore.fucilazione.connect(func(p, g):
+		effetti.zona = rett_mappa
+		var fig := ritratto(g)
+		if fig.begins_with("famiglie/") and (g == motore.leader or motore.G[g]["ribelle"]):
+			fig = "personaggi/primo_ribelle"
+		effetti.fucilazione({"vittima": fig, "vnome": motore.nome(g), "pnome": motore.nome(p), "ribelle": g == motore.leader})
+		rete.suono("tamburo")
+		get_tree().create_timer(2.9 * 1.0).timeout.connect(func(): rete.suono("spari")))
 	motore.soldi_mossi.connect(_soldi_mossi)
 	motore.dichiarazione.connect(func(g, pt):
 		effetti.dichiara(g, pt)
@@ -698,6 +706,9 @@ func _prova_effetti() -> void:
 		motore.attentato.emit(0, 3, "ass_scassinatore", "casa", "qg", "svaligiata", "la casa è vuota: il ladro porta via 2 milioni")
 		await get_tree().create_timer(5.0).timeout
 		motore.fine_attentati.emit()
+		await get_tree().create_timer(1.5).timeout
+		motore.leader = 4
+		motore.fucilazione.emit(1, 4)
 
 ## prova: si salta subito a un Golpe (per controllare effetti e animazioni)
 func _prova_golpe() -> void:

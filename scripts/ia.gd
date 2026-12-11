@@ -838,31 +838,53 @@ func _spara(g: int, d: Dictionary):
 	return best
 
 func _fazione(g: int):
-	# il bastardo sta con chi vince: conto i centri come se mi schierassi coi ribelli o col presidente
-	var con_ribelli := 0
-	var senza := 0
+	# il bastardo sta con chi vince. Per gli altri: chi si è già dichiarato conta per quello che ha detto,
+	# chi deve ancora parlare lo stimo (ribelle se si è già sporcato le mani o se odia il Presidente)
+	var stima := {}
+	for h in m.n():
+		if not m.attivo(h):
+			continue
+		if m.parti.has(h):
+			stima[h] = m.parti[h]
+		elif h == m.presidente:
+			stima[h] = "p"
+		elif m.G[h]["ribelle"] or fid(h, m.presidente) < -1.5:
+			stima[h] = "r"
+		else:
+			stima[h] = "p"
+	stima[g] = "r"
+	var con_me := _centri_ribelli(stima)
+	stima[g] = "p"
+	var senza_me := _centri_ribelli(stima)
+	var rib: bool = m.G[g]["ribelle"]
+	if g == m.leader:
+		# il Leader non tradisce la sua rivolta (quasi mai)
+		return "r" if con_me >= 2 or r() < 0.85 else "p"
+	if con_me >= 3:
+		# i ribelli vincono se sto con loro: chi è contento del Presidente esita, gli altri saltano sul carro
+		if rib or fid(g, m.presidente) < 1.0 or r() < bastardo(g):
+			return "r"
+		return "p"
+	if senza_me >= 3:
+		return "r" if r() < 0.7 else "p"
+	# la rivolta è persa: chi ha sparato è comunque compromesso e spesso resta fedele alla causa
+	if rib:
+		return "r" if r() < 0.6 else "p"
+	return "p"
+
+func _centri_ribelli(stima: Dictionary) -> int:
+	var k := 0
 	for a in Dati.CENTRI_POTERE:
 		var gs := m.giocatori_in(a)
 		if gs.is_empty():
 			continue
-		var tutti_r := true
-		var tutti_r2 := true
+		var tutti := true
 		for h in gs:
-			var lato: String = "r" if m.G[h]["ribelle"] else "p"
-			if h == g:
-				tutti_r2 = false
-			elif lato != "r":
-				tutti_r = false
-				tutti_r2 = false
-		if tutti_r:
-			con_ribelli += 1
-		if tutti_r2:
-			senza += 1
-	if con_ribelli >= 3:
-		return "r"
-	if senza < 3 and con_ribelli < 3:
-		return "p" if fid(g, m.presidente) > -3.0 or not m.G[g]["ribelle"] else ("r" if r() < 0.3 else "p")
-	return "p"
+			if stima.get(h, "p") != "r":
+				tutti = false
+		if tutti:
+			k += 1
+	return k
 
 func _plotone(g: int, o: Array):
 	var best = -1

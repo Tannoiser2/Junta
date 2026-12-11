@@ -51,6 +51,7 @@ var lento := 1.0             # moltiplica tutte le pause (lo schermo lo alza per
 var frena: Callable          # se restituisce true, le pause si allungano finché lo schermo non ha finito di mostrare
 signal attentato(g: int, vittima: int, carta: String, luogo: String, luogo_vero: String, esito: String, testo: String)
 signal fine_attentati
+signal fucilazione(p: int, g: int)
 var opz := {}
 var storia: Array = []       # mosse e combattimenti per il replay finale dei golpe
 var ultimo_budget := {}
@@ -2280,6 +2281,8 @@ func plotone(p: int, solo_ribelli: int) -> void:
 		annuncio.emit("Plotone di Esecuzione!", "%s viene fucilato" % nome(g))
 		parla.emit(p, "Mirate... Fuoco!")
 		storia.append({"e": "plotone", "g": g})
+		fucilazione.emit(p, g)
+		await pausa(5.6)
 		await uccidi(g, p)
 
 # ================================================================== fiducia (per l'IA, ma la tiene il motore)

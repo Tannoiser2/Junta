@@ -12,6 +12,7 @@ var sfilata_chiudi := -1.0
 var zona := Rect2()         # dove sta la mappa (per la sfilata)
 var scena := {}             # tentativo di assassinio in corso: {luogo, vittima, vnome, sicario, snome, esito, t}
 var luoghi_scena := {}      # locazioni scoperte: {t, chiudi, righe: [[luogo, [ritratti...], [nomi...]]]}; restano sopra per tutta la fase 6
+var plotone := {}           # fucilazione in corso: {vittima, vnome, pnome, ribelle, t}
 var mucchi: Array = []      # banconote arrivate e rimaste sul personaggio: {p, n, et, t, dur}
 var font_h: Font
 var font_t: Font
@@ -58,7 +59,13 @@ func chiudi_luoghi() -> void:
 	if not luoghi_scena.is_empty() and luoghi_scena["chiudi"] < 0:
 		luoghi_scena["chiudi"] = 0.6
 
+func fucilazione(d: Dictionary) -> void:
+	plotone = d
+	plotone["t"] = 0.0
+
 func occupato() -> bool:
+	if not plotone.is_empty():
+		return true
 	# le locazioni bloccano solo all'inizio (il tempo di guardarle), poi restano sopra mentre si risolvono i tentativi
 	return not voli.is_empty() or not scena.is_empty() or (not luoghi_scena.is_empty() and luoghi_scena["t"] < 3.0)
 
@@ -102,10 +109,14 @@ func _process(d: float) -> void:
 				luoghi_scena = {}
 		elif luoghi_scena["t"] > 90.0:
 			luoghi_scena = {}
+	if not plotone.is_empty():
+		plotone["t"] += d
+		if plotone["t"] > 5.6:
+			plotone = {}
 	for m in mucchi:
 		m["t"] += d
 	mucchi = mucchi.filter(func(m): return m["t"] < m["dur"])
-	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty() or not mucchi.is_empty():
+	if not voli.is_empty() or sfilata_attiva or not scena.is_empty() or not luoghi_scena.is_empty() or not mucchi.is_empty() or not plotone.is_empty():
 		queue_redraw()
 	elif get_meta("sporco", true):
 		set_meta("sporco", false)
@@ -117,6 +128,8 @@ func _draw() -> void:
 		_disegna_sfilata()
 	if not luoghi_scena.is_empty() or not scena.is_empty():
 		_disegna_fase6()
+	if not plotone.is_empty():
+		_disegna_plotone()
 	for m in mucchi:
 		_mucchio(m)
 	for v in voli:
@@ -375,3 +388,110 @@ func _disegna_luoghi(z: Rect2, a: float) -> void:
 		var ny := y0 + ch + 20
 		var lista := ", ".join(nomi) if not nomi.is_empty() else "nessuno"
 		draw_string(font_m, Vector2(x - cw * 0.35, ny), lista, HORIZONTAL_ALIGNMENT_CENTER, cw * 1.4, 17, Color(0.96, 0.92, 0.82, a * k))
+
+# ------------------------------------------------------------------ il plotone di esecuzione
+func _soldato(p: Vector2, s: float, c: Color, rinculo: float) -> void:
+	# sagoma di profilo che punta il fucile verso sinistra
+	draw_circle(p + Vector2(0, -150) * s, 17 * s, c)                                  # testa
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-26, -168) * s, p + Vector2(22, -168) * s, p + Vector2(30, -158) * s, p + Vector2(-34, -158) * s]), c)   # berretto
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-20, -132) * s, p + Vector2(22, -132) * s, p + Vector2(26, -50) * s, p + Vector2(-18, -50) * s]), c)     # busto
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-18, -52) * s, p + Vector2(4, -52) * s, p + Vector2(-6, 0) * s, p + Vector2(-26, 0) * s]), c)         # gamba avanti
+	draw_colored_polygon(PackedVector2Array([p + Vector2(4, -52) * s, p + Vector2(26, -52) * s, p + Vector2(34, 0) * s, p + Vector2(14, 0) * s]), c)          # gamba dietro
+	var r := Vector2(rinculo * 8, 0) * s
+	draw_line(p + Vector2(-110, -118) * s + r, p + Vector2(18, -112) * s + r, c, 7 * s)                                                                          # fucile
+	draw_line(p + Vector2(-20, -118) * s + r, p + Vector2(10, -95) * s + r, c, 12 * s)                                                                           # braccio
+
+func _disegna_plotone() -> void:
+	var t: float = plotone["t"]
+	var z := zona
+	var a := clampf(minf(t * 2.5, (5.6 - t) * 2.0), 0.0, 1.0)
+	draw_rect(z, Color(0.03, 0.02, 0.02, 0.92 * a))
+	# il cortile: terra battuta illuminata
+	draw_rect(Rect2(z.position.x, z.position.y + z.size.y * 0.16 + minf(z.size.y * 0.62, 520.0), z.size.x, z.size.y * 0.3), Color(0.22, 0.16, 0.1, 0.8 * a))
+	# il muro, illuminato da un faro
+	var mw := minf(z.size.x * 0.42, 560.0)
+	var mh := minf(z.size.y * 0.62, 520.0)
+	var mx := z.position.x + z.size.x * 0.12
+	var my := z.position.y + z.size.y * 0.16
+	var rr := 34.0
+	var riga := 0
+	var y := my
+	while y < my + mh:
+		var off := 0.0 if riga % 2 == 0 else rr
+		var x := mx - off
+		while x < mx + mw:
+			var bx := maxf(x, mx)
+			var bw := minf(x + rr * 2 - 3, mx + mw) - bx
+			var lum := 0.5 + 0.12 * sin(x * 0.37 + y * 0.11)
+			draw_rect(Rect2(bx, y, bw, rr * 0.75 - 3), Color(0.55 * lum + 0.2, 0.3 * lum + 0.12, 0.2 * lum + 0.08, a))
+			x += rr * 2
+		y += rr * 0.75
+		riga += 1
+	# luce del faro e buio intorno
+	var c := Vector2(mx + mw / 2.0, my + mh * 0.55)
+	for i in 8:
+		draw_circle(c, mw * (0.9 - i * 0.09), Color(1.0, 0.85, 0.55, 0.035 * a))
+	draw_rect(Rect2(mx, my + mh, mw, 10), Color(0.15, 0.1, 0.07, a))
+	# il condannato davanti al muro: cade al «Fuoco!»
+	var fuoco := 3.0
+	var tx := img(str(plotone["vittima"]))
+	if tx:
+		var fh := mh * 0.78
+		var s := fh / tx.get_height()
+		var dim := Vector2(tx.get_width(), tx.get_height()) * s
+		var cade := clampf((t - fuoco - 0.25) / 0.7, 0.0, 1.0)
+		cade = cade * cade
+		var col := Color(1, 1, 1, a).lerp(Color(0.5, 0.3, 0.3, a * 0.8), cade)
+		var piede := Vector2(c.x, my + mh)
+		draw_set_transform(piede, -cade * 1.35, Vector2.ONE)
+		draw_texture_rect(tx, Rect2(-dim.x / 2.0, -dim.y, dim.x, dim.y), false, col)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_string(font_m, Vector2(mx, my + mh + 44), str(plotone["vnome"]), HORIZONTAL_ALIGNMENT_CENTER, mw, 26, Color(0.96, 0.92, 0.82, a))
+	# i soldati entrano in fila da destra
+	var entra := clampf(t / 1.0, 0.0, 1.0)
+	entra = 1.0 - pow(1.0 - entra, 3.0)
+	var sc := mh / 330.0
+	for i in 4:
+		var px := mx + mw + z.size.x * 0.12 + i * 85 * sc + (1.0 - entra) * z.size.x * 0.4
+		var py := my + mh + 10
+		var rinc := 1.0 if t > fuoco and t < fuoco + 0.15 else 0.0
+		# un filo di luce dal faro sul bordo delle sagome, così si staccano dal buio
+		_soldato(Vector2(px - 3, py), sc, Color(0.75, 0.55, 0.3, 0.55 * a), rinc)
+		_soldato(Vector2(px, py), sc, Color(0.2, 0.22, 0.14, a), rinc)
+		# vampa alla bocca del fucile
+		if t > fuoco and t < fuoco + 0.22:
+			var bocca := Vector2(px, py) + Vector2(-112, -118) * sc
+			draw_circle(bocca, 26 * sc, Color(1.0, 0.85, 0.3, 0.95 * a))
+			draw_circle(bocca, 12 * sc, Color(1, 1, 0.9, a))
+	# lampo su tutta la scena
+	if t > fuoco and t < fuoco + 0.12:
+		draw_rect(z, Color(1, 0.95, 0.8, 0.35 * a))
+	# fumo dopo lo sparo
+	if t > fuoco:
+		var k := clampf((t - fuoco) / 2.0, 0.0, 1.0)
+		for i in 4:
+			var px := mx + mw + z.size.x * 0.12 + i * 85 * sc
+			draw_circle(Vector2(px - 118 * sc - k * 30, my + mh - 118 * sc - k * 40), (8 + 22 * k) * sc, Color(0.75, 0.72, 0.66, 0.2 * k * (1.0 - k) * 3.0 * a))
+	# gli ordini, uno dopo l'altro
+	var ordine := ""
+	if t > 0.6:
+		ordine = "Pronti..."
+	if t > 1.6:
+		ordine = "Mirate..."
+	if t > fuoco:
+		ordine = "FUOCO!"
+	var tit := "PLOTONE DI ESECUZIONE"
+	draw_string(font_t, Vector2(z.position.x, z.position.y + 58), tit, HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 42, Color(0.9, 0.18, 0.12, a))
+	draw_string(font_m, Vector2(z.position.x, z.position.y + 96), "per ordine di " + str(plotone["pnome"]), HORIZONTAL_ALIGNMENT_CENTER, z.size.x, 24, Color(0.96, 0.92, 0.82, a))
+	if ordine != "":
+		var px2 := 54 if ordine == "FUOCO!" else 40
+		draw_string(font_h, Vector2(mx + mw + z.size.x * 0.1, my + 40), ordine, HORIZONTAL_ALIGNMENT_LEFT, -1, px2, Color(0.98, 0.83, 0.2, a))
+	if t > fuoco + 1.1:
+		var k2 := clampf((t - fuoco - 1.1) * 4.0, 0.0, 1.0)
+		var et := "FUCILATO" + (" IL LEADER DEI RIBELLI" if bool(plotone.get("ribelle", false)) else "")
+		var tw := font_h.get_string_size(et, HORIZONTAL_ALIGNMENT_LEFT, -1, 52).x
+		var bx := z.position.x + (z.size.x - tw) / 2.0
+		var by := z.end.y - 70
+		draw_rect(Rect2(bx - 18, by - 50, tw + 36, 66), Color(0.97, 0.94, 0.86, 0.95 * a * k2))
+		draw_rect(Rect2(bx - 18, by - 50, tw + 36, 66), Color(0.85, 0.1, 0.08, a * k2), false, 4.0)
+		draw_string(font_h, Vector2(bx, by), et, HORIZONTAL_ALIGNMENT_LEFT, -1, 52, Color(0.85, 0.1, 0.08, a * k2))
