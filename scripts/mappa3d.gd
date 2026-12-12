@@ -19,7 +19,7 @@ var centro := Vector3(0, 0, 0.3)
 var dist := 11.0
 var yaw := 0.0
 var pitch := 1.05
-var tocchi := {}
+var tocco := ToccoMappa.new()
 var premuto := Vector2.ZERO
 var trascinato := false
 var P := {}
@@ -912,39 +912,18 @@ func _clic(p: Vector2) -> void:
 		area_cliccata.emit(a)
 
 func _gui_input(e: InputEvent) -> void:
-	if e is InputEventScreenTouch:
-		if e.pressed:
-			tocchi[e.index] = e.position
-			if tocchi.size() == 1:
-				premuto = e.position
-				trascinato = false
-		else:
-			if tocchi.size() == 1 and not trascinato:
-				_clic(e.position)
-			tocchi.erase(e.index)
+	var g := tocco.evento(e)
+	if not g.is_empty():
+		# staccando un dito dopo un gesto a due dita la vista non salta (ci pensa ToccoMappa)
+		if g["clic"]:
+			_clic(g["centro"])
+		dist /= g["zoom"]
+		yaw += g["ruota"]              # la mappa gira come le dita
+		pitch += g["inclina"] * 0.004  # due dita che salgono: vista più radente
+		_sposta(g["sposta"])
 		accept_event()
-	elif e is InputEventScreenDrag:
-		if tocchi.size() >= 2 and tocchi.has(e.index):
-			var altro := Vector2.ZERO
-			for k in tocchi:
-				if k != e.index:
-					altro = tocchi[k]
-					break
-			var prima: Vector2 = tocchi[e.index] - altro
-			var dopo: Vector2 = e.position - altro
-			if prima.length() > 4.0 and dopo.length() > 4.0:
-				dist *= prima.length() / dopo.length()
-				yaw -= prima.angle_to(dopo)
-			trascinato = true
-			tocchi[e.index] = e.position
-			_camera()
-		else:
-			if e.position.distance_to(premuto) > 12.0:
-				trascinato = true
-			tocchi[e.index] = e.position
-			_sposta(e.relative)
-		accept_event()
-	elif e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION:
+		return
+	if e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
 			dist *= 0.92
 			_camera()

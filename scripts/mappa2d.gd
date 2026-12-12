@@ -15,7 +15,7 @@ var P := {}
 var vis := {}        # id unità -> posizione mostrata (pixel mappa)
 var evid: Array = [] # aree selezionabili
 var lampi: Array = [] # [area, tempo, colore]
-var tocchi := {}
+var tocco := ToccoMappa.new()
 var premuto := Vector2.ZERO
 var trascinato := false
 var t := 0.0
@@ -372,37 +372,19 @@ func _zoom_in(p: Vector2, k: float) -> void:
 	queue_redraw()
 
 func _gui_input(e: InputEvent) -> void:
-	if e is InputEventScreenTouch:
-		if e.pressed:
-			tocchi[e.index] = e.position
-			if tocchi.size() == 1:
-				premuto = e.position
-				trascinato = false
-		else:
-			if tocchi.size() == 1 and not trascinato:
-				_clic(e.position)
-			tocchi.erase(e.index)
-		accept_event()
-	elif e is InputEventScreenDrag:
-		if tocchi.size() >= 2 and tocchi.has(e.index):
-			var altro := Vector2.ZERO
-			for k in tocchi:
-				if k != e.index:
-					altro = tocchi[k]
-					break
-			var prima: Vector2 = tocchi[e.index] - altro
-			var dopo: Vector2 = e.position - altro
-			if prima.length() > 4.0 and dopo.length() > 4.0:
-				_zoom_in((e.position + altro) / 2.0, dopo.length() / prima.length())
-			trascinato = true
-		else:
-			if e.position.distance_to(premuto) > 12.0:
-				trascinato = true
-			off += e.relative
+	var g := tocco.evento(e)
+	if not g.is_empty():
+		# un dito sposta, due dita pizzicano; staccando un dito dopo il pizzico la mappa non salta
+		if g["clic"]:
+			_clic(g["centro"])
+		if g["zoom"] != 1.0:
+			_zoom_in(g["centro"], g["zoom"])
+		if g["sposta"] != Vector2.ZERO:
+			off += g["sposta"]
 			queue_redraw()
-		tocchi[e.index] = e.position
 		accept_event()
-	elif e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION:
+		return
+	if e is InputEventMouseButton and e.device != InputEvent.DEVICE_ID_EMULATION:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
 			_zoom_in(e.position, 1.12)
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
