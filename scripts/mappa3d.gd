@@ -42,6 +42,8 @@ var mat_meeple := {}
 var tex_fam := {}
 var modelli := {}
 var mat_shader: Shader
+var citta: Citta3D
+var mostra_citta := true
 
 const SHADER_BANDIERA := """
 shader_type spatial;
@@ -112,6 +114,11 @@ func _ready() -> void:
 	mm.albedo_color = Color(0.93, 0.93, 0.93)
 	piano.material_override = mm
 	vp.add_child(piano)
+	# la città in miniatura: case coloniali, baracche, palme, monumenti
+	citta = Citta3D.new()
+	vp.add_child(citta)
+	citta.costruisci()
+	citta.visible = mostra_citta
 	radice = Node3D.new()
 	vp.add_child(radice)
 	for k in Dati.PEDINE:
@@ -1068,3 +1075,9 @@ func _rotola(d: float) -> void:
 		for x in dadi:
 			x["n"].queue_free()
 		dadi = []
+
+## accende o spegne la città in miniatura (case, palme, monumenti)
+func imposta_citta(si: bool) -> void:
+	mostra_citta = si
+	if citta:
+		citta.visible = si

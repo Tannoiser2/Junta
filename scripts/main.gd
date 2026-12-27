@@ -129,6 +129,8 @@ func _ready() -> void:
 		tre_d = true
 	rete.inizia()
 	_carica_locale()
+	if rete.carica("junta_citta") == "0":
+		m3d.mostra_citta = false
 	resized.connect(func(): sporco = true)
 	if par.has("s") and not par.has("sala"):
 		# link «da casa»: si entra nella stanza di chi ospita
@@ -387,8 +389,12 @@ func _menu(W: float, H: float) -> void:
 		schermo = "regole"
 		ridisegna())
 	y += hb + 14
-	_btn(radice, "Vista del tavolo: " + ("3D" if tre_d else "2D"), 24, x, y, bw, hb * 0.8, func():
+	_btn(radice, "Vista del tavolo: " + ("3D" if tre_d else "2D"), 24, x, y, bw * 0.49, hb * 0.8, func():
 		tre_d = not tre_d
+		ridisegna())
+	_btn(radice, "Città in 3D: " + ("sì" if m3d.mostra_citta else "no"), 24, x + bw * 0.51, y, bw * 0.49, hb * 0.8, func():
+		m3d.imposta_citta(not m3d.mostra_citta)
+		rete.salva("junta_citta", "1" if m3d.mostra_citta else "0")
 		ridisegna())
 	y += hb * 0.8 + 14
 	_btn(radice, "Selfie a tema: " + ("chiave Google impostata" if chiave_google != "" else "metti la chiave Google"), 20, x, y, bw, hb * 0.7, func():
