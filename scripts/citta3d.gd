@@ -40,6 +40,8 @@ var rng := RandomNumberGenerator.new()
 var istanze := {}     # prototipo -> [[Transform3D, Color]]
 var prototipi := {}   # nome -> ArrayMesh
 var vietati := []     # [Vector2 px, raggio px]: centri delle aree e posti delle pedine
+var vietati_monumenti := []
+var ang_forzato := INF
 var acqua := {}       # celle d'acqua (fuori dalle aree), per le palme sulla costa
 var im_mappa: Image
 var kx := 1.0
@@ -56,17 +58,24 @@ func costruisci() -> void:
 	im_mappa = tex.get_image()
 	im_mappa.decompress()
 	kx = im_mappa.get_width() / Dati.MAPPA_W
-	_monumenti()
+	# città nuova (Pianta): posti delle pedine e cartellini restano liberi
 	for a in Dati.AREE:
-		var p := Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1])
-		vietati.append([p, 95.0, true])   # il cartellino col nome (sempre libero per intero)
-		var nmax := 5 if _area_px(a) > 120000.0 else 3
-		for q in Dati.posti_area(a, nmax):
+		var rc := Pianta.cartellino(a)
+		vietati.append([rc.get_center(), maxf(rc.size.x, rc.size.y) * 0.5 + 10.0, true])
+		for q in Pianta.posti_area(a, 4):
 			vietati.append([q, 62.0])
 	for k in Dati.POSTI_FUORI:
 		vietati.append([Vector2(Dati.POSTI_FUORI[k][0], Dati.POSTI_FUORI[k][1]), 110.0])
-	for a in Dati.AREE:
-		_riempi(a)
+	_monumenti()
+	for e in Pianta.dati().get("_edifici", []):
+		var q := Vector2(e[1], e[2])
+		var lib := true
+		for v in vietati_monumenti:
+			if q.distance_to(v[0]) < v[1] + 30.0:
+				lib = false
+		if lib:
+			ang_forzato = -float(e[3])
+			_edificio(Dati.AREE[e[0]]["t"], e[0], q)
 	_mappa_acqua()
 	_costa_e_giungla()
 	_posa()
@@ -105,11 +114,7 @@ func _dentro(q: Vector2, pv: PackedVector2Array, margine: float) -> bool:
 	return true
 
 func _in_qualche_area(q: Vector2) -> bool:
-	for a in Dati.AREE:
-		var pv := Dati.poligono(a)
-		if pv.size() > 2 and Geometry2D.is_point_in_polygon(q, pv):
-			return true
-	return false
+	return Pianta.in_citta(q)
 
 ## parti della plancia da lasciare libere: tracciati, carte, posacenere, foglietti
 func _plancia_libera(q: Vector2) -> bool:
@@ -156,6 +161,8 @@ func _riempi(a: String) -> void:
 
 func _edificio(t: String, a: String, q: Vector2) -> void:
 	var ang := deg_to_rad(rng.randi_range(0, 3) * 90.0 + rng.randf_range(-6, 6))
+	if ang_forzato != INF:
+		ang = ang_forzato + rng.randi_range(0, 1) * PI + deg_to_rad(rng.randf_range(-4, 4))
 	var sc := rng.randf_range(0.85, 1.15)
 	match t:
 		"baraccopoli":
@@ -216,7 +223,7 @@ func _monumenti() -> void:
 	var m := {"CAT": "cattedrale", "PAL": "palazzo", "PAR": "parlamento", "BAN": "banca", "RAD": "radio", "FER": "stazione",
 		"CA1": "forte", "CA2": "forte", "CA3": "forte", "CIT": "universita"}
 	for a in m:
-		var pv := Dati.poligono(a)
+		var pv := Pianta.poligono(a)
 		if pv.size() < 3:
 			continue
 		var bb := Rect2(pv[0], Vector2.ZERO)
@@ -230,9 +237,10 @@ func _monumenti() -> void:
 			while x < bb.end.x:
 				var q := Vector2(x, y)
 				if Geometry2D.is_point_in_polygon(q, pv):
-					var d := q.distance_to(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1])) - 80.0
-					for v in Dati.posti_area(a, 2):
-						d = minf(d, q.distance_to(v) - 55.0)
+					var rc := Pianta.cartellino(a)
+					var d := q.distance_to(rc.get_center()) - maxf(rc.size.x, rc.size.y) * 0.5
+					for v in Pianta.posti_area(a, 3):
+						d = minf(d, q.distance_to(v) - 60.0)
 					for i in pv.size():
 						d = minf(d, Geometry2D.get_closest_point_to_segment(q, pv[i], pv[(i + 1) % pv.size()]).distance_to(q) - 18.0)
 					if d > spazio:
@@ -248,6 +256,7 @@ func _monumenti() -> void:
 		var ang := 0.0
 		_metti(m[a], meglio, ang, sc)
 		vietati.append([meglio, raggio * sc])
+		vietati_monumenti.append([meglio, raggio * sc])
 
 # ------------------------------------------------------------------ costa, palme e giungla
 func _mappa_acqua() -> void:
@@ -311,7 +320,7 @@ func _costa_e_giungla() -> void:
 		while x < 3760.0:
 			var q := Vector2(x, y) + Vector2(rng.randf_range(-10, 10), rng.randf_range(-10, 10))
 			var c := Vector2i(int(q.x / CELLA), int(q.y / CELLA))
-			if not acqua.has(c) and not _bagnato(q) and _vicino_acqua(q, 50.0) and _plancia_libera(q) and _libero(q, 26.0) and not Geometry2D.is_point_in_polygon(q, Dati.poligono("CAN")):
+			if not acqua.has(c) and not _bagnato(q) and _vicino_acqua(q, 50.0) and _plancia_libera(q) and _libero(q, 26.0) :
 				if rng.randf() < 0.55:
 					_metti("palma", q, rng.randf() * TAU, rng.randf_range(0.85, 1.2))
 					vietati.append([q, 14.0])

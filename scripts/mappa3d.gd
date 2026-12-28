@@ -108,7 +108,7 @@ func _ready() -> void:
 	pm.size = Vector2(LARGO, ALTO)
 	piano.mesh = pm
 	var mm := StandardMaterial3D.new()
-	mm.albedo_texture = load("res://assets/img/mappa.webp")
+	mm.albedo_texture = load("res://assets/img/tavola3d.webp")
 	mm.roughness = 1.0
 	mm.metallic_specular = 0.0
 	mm.albedo_color = Color(0.93, 0.93, 0.93)
@@ -237,7 +237,7 @@ func _aggiorna_bandiere() -> void:
 		var pc := Dati.CENTRI_POTERE.has(a)
 		var n := _bandiera(pz[1], pc)
 		var off := Vector2(-110, -170) + (Vector2(200, 0) if pz[1] == "r" else Vector2.ZERO)
-		n.position = px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]) + off)
+		n.position = px3(Pianta.centro(a) + off)
 		radice.add_child(n)
 		bandiere[k] = n
 
@@ -245,7 +245,7 @@ func _aggiorna_bandiere() -> void:
 func bombarda_effetto(a: String, arma: String) -> void:
 	if radice == null or not Dati.AREE.has(a):
 		return
-	var b := px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1] + 40))
+	var b := px3(Pianta.centro(a) + Vector2(0, 40))
 	var e := {"tipo": arma, "b": b, "t": 0.0, "nodi": [], "scoppi": {}}
 	if arma == "aereo":
 		var aereo := _modello("aereo", 1.3)
@@ -578,6 +578,38 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 		var e := _modello("aereo", 0.5)
 		e.position.y = 0.03
 		n.add_child(e)
+	elif _scena_pedina(tipo) != null:
+		# pedine 3D animate (Meshy): una figura per unità, fino a tre
+		cil.top_radius = 0.17
+		cil.bottom_radius = 0.18
+		var nf := mini(quante, 2) if quante < 3 else 3
+		var posti: Array = [[Vector3(0, 0, 0)], [Vector3(-0.075, 0, 0.01), Vector3(0.075, 0, -0.01)],
+			[Vector3(-0.085, 0, 0.05), Vector3(0.085, 0, 0.05), Vector3(0, 0, -0.07)]][nf - 1]
+		for i in nf:
+			var fig: Node3D = _scena_pedina(tipo).instantiate()
+			fig.scale = Vector3.ONE * SCALA_FIGURA
+			fig.position = posti[i] + Vector3(0, 0.03, 0)
+			fig.rotation.y = sin(i * 2.3 + quante) * 0.3
+			fig.set_meta("figura", true)
+			fig.set_meta("verso", fig.rotation.y)
+			n.add_child(fig)
+			var ap := _ap(fig)
+			if ap:
+				ap.play("idle")
+				ap.seek(randf() * 2.0, true)
+				ap.speed_scale = randf_range(0.85, 1.1)
+		if tipo.begins_with("brigata"):
+			var nb := Label3D.new()
+			nb.text = tipo.substr(7) + "ª"
+			nb.font = load("res://assets/font/Oswald.ttf")
+			nb.font_size = 48
+			nb.pixel_size = 0.0026
+			nb.modulate = Color(0.98, 0.93, 0.8)
+			nb.outline_modulate = Color(0.1, 0.08, 0.06)
+			nb.outline_size = 12
+			nb.rotation_degrees.x = -90
+			nb.position = Vector3(-0.17, 0.035, 0.16)
+			n.add_child(nb)
 	elif var_.is_empty():
 		var top := MeshInstance3D.new()
 		var q := QuadMesh.new()
@@ -622,6 +654,37 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 		n.add_child(l)
 	return n
 
+# ------------------------------------------------------------------ pedine animate
+const SCALA_FIGURA := 0.2
+const MODELLO_DI := {"brigata1": "brigata", "brigata2": "brigata", "brigata3": "brigata", "scioperanti": "dimostranti",
+	"paracadutisti": "marines"}
+var scene_pedine := {}
+
+func _scena_pedina(tipo: String) -> PackedScene:
+	var m: String = MODELLO_DI.get(tipo, tipo)
+	if not scene_pedine.has(m):
+		var f := "res://assets/pedine3d/%s.scn" % m
+		scene_pedine[m] = load(f) if ResourceLoader.exists(f) else null
+	return scene_pedine[m]
+
+func _ap(n: Node) -> AnimationPlayer:
+	var l := n.find_children("*", "AnimationPlayer", true, false)
+	return l[0] if not l.is_empty() else null
+
+func _figure(pila: Node3D) -> Array:
+	return pila.get_children().filter(func(c): return c.has_meta("figura"))
+
+## tutte le pile di un'area fanno un'azione (spara), poi tornano ferme
+func _azione_area(a: String, anim: String) -> void:
+	for k in pile:
+		if pile[k].get("a", "") != a:
+			continue
+		for f in _figure(pile[k]["n"]):
+			var ap := _ap(f)
+			if ap and ap.has_animation(anim):
+				ap.play(anim, 0.15)
+				ap.queue("idle")
+
 ## le figure perse si staccano dalla basetta, cadono sul tavolo accanto e poi spariscono
 func _cadono(pila: Node3D, quota: float) -> void:
 	if radice == null or not is_instance_valid(pila):
@@ -630,6 +693,25 @@ func _cadono(pila: Node3D, quota: float) -> void:
 	for c in pila.get_children():
 		if c is MeshInstance3D and c.has_meta("meeple"):
 			figure.append(c)
+	var animate := _figure(pila)
+	if not animate.is_empty():
+		var nq := clampi(roundi(animate.size() * quota), 1, animate.size())
+		for i in nq:
+			var f: Node3D = animate[animate.size() - 1 - i]
+			var gt := f.global_transform
+			pila.remove_child(f)
+			radice.add_child(f)
+			f.global_transform = gt
+			var ap := _ap(f)
+			var durata := 2.0
+			if ap and ap.has_animation("cade"):
+				ap.play("cade", 0.1)
+				durata = ap.get_animation("cade").length
+			var tw := create_tween()
+			tw.tween_interval(durata + 1.6)
+			tw.tween_property(f, "scale", Vector3.ONE * 0.001, 0.6)
+			tw.tween_callback(f.queue_free)
+		return
 	if figure.is_empty():
 		return
 	var quante := clampi(roundi(figure.size() * quota), 1, figure.size())
@@ -686,7 +768,7 @@ func aggiorna(p: Dictionary) -> void:
 		var ks: Array = per_area[a]
 		ks.sort()
 		var nn := ks.size()
-		var posti := Dati.posti_area(a, nn)
+		var posti: Array = Pianta.posti_area(a, nn)
 		for i in nn:
 			var pp: Vector2 = posti[i]
 			var k: String = ks[i]
@@ -711,6 +793,7 @@ func aggiorna(p: Dictionary) -> void:
 				radice.add_child(nodo)
 				x = {"n": nodo, "q": quante, "f": f}
 			x["d"] = px3(pp)
+			x["a"] = a
 			x["ids"] = gruppi[k].duplicate()
 			nuove[chiave] = x
 	var ids_vivi := {}
@@ -795,7 +878,7 @@ func evidenzia(aree: Array, da := "") -> void:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	for a in aree:
-		var pv := Dati.poligono(a)
+		var pv := Pianta.poligono(a)
 		if pv.size() < 3:
 			continue
 		var tri := Geometry2D.triangulate_polygon(pv)
@@ -814,11 +897,11 @@ func evidenzia(aree: Array, da := "") -> void:
 		var mf := StandardMaterial3D.new()
 		mf.albedo_color = Color(0.9, 0.15, 0.1)
 		mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var p0 := px3(Vector2(Dati.AREE[da]["p"][0], Dati.AREE[da]["p"][1]))
+		var p0 := px3(Pianta.centro(da))
 		for a in aree:
 			if a == da or not Dati.AREE.has(a):
 				continue
-			var p1 := px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1]))
+			var p1 := px3(Pianta.centro(a))
 			var dd := p1 - p0
 			dd.y = 0
 			var l := dd.length()
@@ -855,7 +938,7 @@ func lampo(a: String, colore := Color(1, 0.4, 0.1)) -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	n.material_override = m
-	n.position = px3(Vector2(Dati.AREE[a]["p"][0], Dati.AREE[a]["p"][1] + 40)) + Vector3(0, 0.2, 0)
+	n.position = px3(Pianta.centro(a) + Vector2(0, 40)) + Vector3(0, 0.2, 0)
 	radice.add_child(n)
 	lampi.append([n, 0.0])
 
@@ -867,10 +950,29 @@ func _process(d: float) -> void:
 		var x: Dictionary = pile[k]
 		var nn: Node3D = x["n"]
 		var dest: Vector3 = x.get("d", nn.position)
-		if nn.position.distance_to(dest) > 0.002:
-			nn.position = nn.position.lerp(dest, min(1.0, d * 2.2))
-			# un piccolo salto mentre si sposta
+		var resta := nn.position.distance_to(dest)
+		if resta > 0.002:
+			# passo costante, così si vede camminare (non uno scatto)
+			var passo := minf(resta, d * 0.9)
+			var verso := (dest - nn.position).normalized()
+			nn.position += verso * passo
 			nn.position.y = 0.0
+			if not x.get("cammina", false):
+				x["cammina"] = true
+				for f in _figure(nn):
+					var ap := _ap(f)
+					if ap:
+						ap.play("cammina", 0.2)
+			for f in _figure(nn):
+				f.rotation.y = lerp_angle(f.rotation.y, atan2(verso.x, verso.z), minf(1.0, d * 8.0))
+		elif x.get("cammina", false):
+			x["cammina"] = false
+			for f in _figure(nn):
+				var ap := _ap(f)
+				if ap:
+					ap.play("idle", 0.3)
+				var tw := create_tween()
+				tw.tween_property(f, "rotation:y", float(f.get_meta("verso", 0.0)), 0.5)
 	for a in anelli:
 		if a.material_override and a.material_override.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 			a.material_override.albedo_color.a = 0.28 + 0.16 * sin(t * 5.0)
@@ -914,7 +1016,7 @@ func _clic(p: Vector2) -> void:
 		return
 	var tt := -o.y / dd.y
 	var hit := o + dd * tt
-	var a := Dati.area_in(p3px(hit))
+	var a := Pianta.area_in(p3px(hit))
 	if a != "":
 		area_cliccata.emit(a)
 
@@ -1037,8 +1139,9 @@ func lancia_dadi(valori: Array, area: String) -> void:
 		return
 	var c := Vector3(0, 0, ALTO * 0.3)
 	if Dati.AREE.has(area):
-		var pa: Array = Dati.AREE[area]["p"]
-		c = px3(Vector2(pa[0], pa[1])) + Vector3(0, 0, 0.55)
+		c = px3(Pianta.centro(area)) + Vector3(0, 0, 0.55)
+		# chi combatte in quest'area spara
+		_azione_area(area, "spara")
 	var nn := mini(valori.size(), 12)
 	var per_riga := mini(nn, 6)
 	var dir := Vector3(randf_range(-1, 1), 0, randf_range(0.4, 1)).normalized()
