@@ -657,8 +657,9 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 # ------------------------------------------------------------------ pedine animate
 const SCALA_FIGURA := 0.2
 const MODELLO_DI := {"brigata1": "brigata", "brigata2": "brigata", "brigata3": "brigata", "scioperanti": "dimostranti",
-	"paracadutisti": "marines"}
+}
 var scene_pedine := {}
+var aree_prima := {}   # id unità -> area all'aggiornamento precedente ("" = fuori mappa)
 
 func _scena_pedina(tipo: String) -> PackedScene:
 	var m: String = MODELLO_DI.get(tipo, tipo)
@@ -673,6 +674,73 @@ func _ap(n: Node) -> AnimationPlayer:
 
 func _figure(pila: Node3D) -> Array:
 	return pila.get_children().filter(func(c): return c.has_meta("figura"))
+
+func _apri_paracadute(pila: Node3D) -> void:
+	# in volo niente basetta né bandierina: compaiono all'atterraggio
+	for c in pila.get_children():
+		if not c.has_meta("figura"):
+			c.visible = false
+			c.set_meta("nascosto_in_volo", true)
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = Color(0.42, 0.45, 0.30)
+	mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mt.roughness = 0.95
+	var corda := _mat_colore(Color(0.8, 0.78, 0.7))
+	for f in _figure(pila):
+		var ap := _ap(f)
+		if ap and ap.has_animation("scende"):
+			ap.play("scende", 0.1)
+		var par := Node3D.new()
+		par.name = "paracadute"
+		par.position = f.position + Vector3(0, 0.62, 0)
+		var cup := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.2
+		sm.height = 0.16
+		sm.is_hemisphere = true
+		sm.radial_segments = 16
+		sm.rings = 4
+		cup.mesh = sm
+		cup.material_override = mt
+		par.add_child(cup)
+		# le corde dal bordo del paracadute alle spalle
+		for k in 6:
+			var ang := TAU * k / 6.0
+			var top := Vector3(cos(ang) * 0.19, 0.0, sin(ang) * 0.19)
+			var giu := Vector3(0, -0.36, 0)
+			var c := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0025
+			cm.bottom_radius = 0.0025
+			cm.height = top.distance_to(giu)
+			cm.radial_segments = 4
+			c.mesh = cm
+			c.material_override = corda
+			c.position = (top + giu) / 2.0
+			c.look_at_from_position(c.position, giu, Vector3.FORWARD)
+			c.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+			par.add_child(c)
+		pila.add_child(par)
+
+func _chiudi_paracadute(pila: Node3D) -> void:
+	for c in pila.get_children():
+		if c.has_meta("nascosto_in_volo"):
+			c.visible = true
+	for c in pila.get_children():
+		if c.name.begins_with("paracadute"):
+			var tw := create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(c, "scale", Vector3(1.2, 0.05, 1.2), 0.5)
+			tw.tween_property(c, "position:y", 0.04, 0.5)
+			tw.tween_property(c, "position:x", c.position.x + 0.15, 0.5)
+			tw.set_parallel(false)
+			tw.tween_interval(0.8)
+			tw.tween_property(c, "scale", Vector3(0.01, 0.01, 0.01), 0.4)
+			tw.tween_callback(c.queue_free)
+	for f in _figure(pila):
+		var ap := _ap(f)
+		if ap:
+			ap.play("idle", 0.3)
 
 ## tutte le pile di un'area fanno un'azione (spara), poi tornano ferme
 func _azione_area(a: String, anim: String) -> void:
@@ -781,6 +849,7 @@ func aggiorna(p: Dictionary) -> void:
 			var chiave := "%d|%s|%d" % [capo, pz[2], gruppi[k][0]]
 			var quante: int = gruppi[k].size()
 			var x = pile.get(chiave)
+			var x_prima = x
 			if x == null or x["q"] != quante or x["f"] != f:
 				var vecchia: Vector3 = x["n"].position if x != null else px3(pp)
 				if x != null:
@@ -792,6 +861,11 @@ func aggiorna(p: Dictionary) -> void:
 				nodo.position = vecchia
 				radice.add_child(nodo)
 				x = {"n": nodo, "q": quante, "f": f}
+				if x_prima == null and pz[2] == "paracadutisti" and gruppi[k].any(func(i): return aree_prima.get(int(i), "x") == ""):
+					# lanciati dall'aereo: scendono col paracadute
+					nodo.position = px3(pp) + Vector3(randf_range(-0.4, 0.4), 2.6, randf_range(-0.3, 0.3))
+					x["scende"] = true
+					_apri_paracadute(nodo)
 			x["d"] = px3(pp)
 			x["a"] = a
 			x["ids"] = gruppi[k].duplicate()
@@ -809,6 +883,9 @@ func aggiorna(p: Dictionary) -> void:
 				_cadono(pile[k]["n"], float(morte) / float(ids.size()))
 			pile[k]["n"].queue_free()
 	pile = nuove
+	aree_prima = {}
+	for u in P.get("un", []):
+		aree_prima[int(u["id"])] = str(u["a"])
 	_fuori_mappa()
 	_segnalini()
 	_aggiorna_bandiere()
@@ -950,6 +1027,21 @@ func _process(d: float) -> void:
 		var x: Dictionary = pile[k]
 		var nn: Node3D = x["n"]
 		var dest: Vector3 = x.get("d", nn.position)
+		if x.get("scende", false):
+			# discesa lenta col paracadute, dondolando, verso il posto della pila
+			nn.position.y = maxf(0.0, nn.position.y - d * 0.55)
+			var piano := Vector3(dest.x, 0, dest.z)
+			var qui := Vector3(nn.position.x, 0, nn.position.z)
+			qui = qui.lerp(piano, minf(1.0, d * 0.9))
+			nn.position.x = qui.x + sin(t * 2.0 + nn.position.y) * 0.004
+			nn.position.z = qui.z
+			nn.rotation.z = sin(t * 1.6) * 0.06 * minf(1.0, nn.position.y)
+			if nn.position.y <= 0.0:
+				x["scende"] = false
+				nn.rotation.z = 0.0
+				nn.position = dest
+				_chiudi_paracadute(nn)
+			continue
 		var resta := nn.position.distance_to(dest)
 		if resta > 0.002:
 			# passo costante, così si vede camminare (non uno scatto)

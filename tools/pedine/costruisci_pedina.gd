@@ -30,7 +30,7 @@ func _initialize() -> void:
 		radice.add_child(ap)
 		ap.owner = radice
 	var lib := AnimationLibrary.new()
-	for nm in ["idle", "cammina", "spara", "cade"]:
+	for nm in ["idle", "cammina", "spara", "cade", "scende"]:
 		var f: String = dir + "/" + tipo + "_" + nm + ".glb"
 		if not FileAccess.file_exists(f):
 			print("manca ", f)
@@ -43,7 +43,7 @@ func _initialize() -> void:
 		if l.is_empty():
 			continue
 		var an: Animation = p.get_animation(l[0]).duplicate(true)
-		an.loop_mode = Animation.LOOP_LINEAR if nm in ["idle", "cammina"] else Animation.LOOP_NONE
+		an.loop_mode = Animation.LOOP_LINEAR if nm in ["idle", "cammina", "scende"] else Animation.LOOP_NONE
 		lib.add_animation(nm, an)
 		s.free()
 	for l in ap.get_animation_library_list():
