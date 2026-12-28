@@ -595,7 +595,7 @@ func _pila(tipo: String, fam_: String, quante: int) -> Node3D:
 			n.add_child(fig)
 			var ap := _ap(fig)
 			if ap:
-				ap.play("idle")
+				_a_riposo(ap)
 				ap.seek(randf() * 2.0, true)
 				ap.speed_scale = randf_range(0.85, 1.1)
 		if tipo.begins_with("brigata"):
@@ -672,6 +672,34 @@ func _ap(n: Node) -> AnimationPlayer:
 	var l := n.find_children("*", "AnimationPlayer", true, false)
 	return l[0] if not l.is_empty() else null
 
+## a riposo: per lo più fermi sull'attenti; ogni tanto qualcuno si guarda intorno, poi torna fermo
+func _a_riposo(ap: AnimationPlayer, fondi := 0.0) -> void:
+	if ap.has_animation("fermo"):
+		ap.play("fermo", fondi)
+	else:
+		ap.play("idle", fondi)
+
+var _t_riposo := 0.0
+func _ogni_tanto_si_guardano(d: float) -> void:
+	_t_riposo += d
+	if _t_riposo < 1.0:
+		return
+	_t_riposo = 0.0
+	var ora := Time.get_ticks_msec() / 1000.0
+	for k in pile:
+		var x: Dictionary = pile[k]
+		if x.get("cammina", false) or x.get("scende", false):
+			continue
+		for f in _figure(x["n"]):
+			var ap := _ap(f)
+			if ap == null or not ap.has_animation("fermo"):
+				continue
+			if ap.current_animation == "idle" and ora > float(f.get_meta("fine_idle", 0.0)):
+				ap.play("fermo", 0.6)
+			elif ap.current_animation == "fermo" and randf() < 0.025:
+				ap.play("idle", 0.6)
+				f.set_meta("fine_idle", ora + ap.get_animation("idle").length)
+
 func _figure(pila: Node3D) -> Array:
 	return pila.get_children().filter(func(c): return c.has_meta("figura"))
 
@@ -740,7 +768,7 @@ func _chiudi_paracadute(pila: Node3D) -> void:
 	for f in _figure(pila):
 		var ap := _ap(f)
 		if ap:
-			ap.play("idle", 0.3)
+			_a_riposo(ap, 0.3)
 
 ## tutte le pile di un'area fanno un'azione (spara), poi tornano ferme
 func _azione_area(a: String, anim: String) -> void:
@@ -751,7 +779,7 @@ func _azione_area(a: String, anim: String) -> void:
 			var ap := _ap(f)
 			if ap and ap.has_animation(anim):
 				ap.play(anim, 0.15)
-				ap.queue("idle")
+				ap.queue("fermo" if ap.has_animation("fermo") else "idle")
 
 ## le figure perse si staccano dalla basetta, cadono sul tavolo accanto e poi spariscono
 func _cadono(pila: Node3D, quota: float) -> void:
@@ -1023,6 +1051,7 @@ func _process(d: float) -> void:
 	t += d
 	_scene(d)
 	_rotola(d)
+	_ogni_tanto_si_guardano(d)
 	for k in pile:
 		var x: Dictionary = pile[k]
 		var nn: Node3D = x["n"]
@@ -1062,7 +1091,7 @@ func _process(d: float) -> void:
 			for f in _figure(nn):
 				var ap := _ap(f)
 				if ap:
-					ap.play("idle", 0.3)
+					_a_riposo(ap, 0.3)
 				var tw := create_tween()
 				tw.tween_property(f, "rotation:y", float(f.get_meta("verso", 0.0)), 0.5)
 	for a in anelli:
